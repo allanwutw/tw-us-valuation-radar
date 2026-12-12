@@ -273,6 +273,11 @@ def data_quality_check(f):
         if ratio < 0.50 or ratio > 2.00:
             issues.append("股價×股數與市值差異異常，可能存在股數/單位問題")
     eps = fields["forward_eps"]
+    trailing_eps = f.get("trailing_eps")
+    if safe_positive(eps) and safe_positive(trailing_eps):
+        eps_ratio = eps / trailing_eps
+        if eps_ratio > 1.6 or eps_ratio < 0.6:
+            issues.append("Forward EPS 與 Trailing EPS 差異過大，預估可能異常或處於景氣高峰")
     if safe_positive(eps) and safe_positive(price):
         pe = price / eps
         if pe > 250:
@@ -415,6 +420,8 @@ def run_valuation(f, assumptions):
         confidence -= 15
     if len(issues) >= 2:
         confidence -= 8
+    if any("Forward EPS 與 Trailing EPS" in issue for issue in issues):
+        confidence -= 10
     if fair_value_extreme:
         confidence -= 20
     confidence = round(clamp(confidence, 0, 100), 1)

@@ -19,7 +19,7 @@ TW = [
 ]
 
 US = [
-    "NVDA","MSFT","AAPL","AMZN","GOOGL","GOOG","META","AVGO","BRK-B","TSLA",
+    "NVDA","MSFT","AAPL","AMZN","GOOGL","UNP","META","AVGO","BRK-B","TSLA",
     "LLY","WMT","JPM","V","XOM","UNH","ORCL","MA","COST","JNJ",
     "HD","PG","ABBV","BAC","NFLX","CVX","KO","CRM","MRK","AMD",
     "PEP","ADBE","TMO","LIN","ACN","CSCO","MCD","WFC","IBM","GE",

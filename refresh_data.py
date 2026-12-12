@@ -1,7 +1,7 @@
 """Fetch market data and produce data/latest.json for the static dashboard."""
 import json
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timezone, date, timedelta
 from pathlib import Path
 
 import yfinance as yf
@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
 OUTPUT = DATA_DIR / "latest.json"
+HISTORY = DATA_DIR / "history.json"
 
 
 def number_or_none(value):
@@ -204,6 +205,63 @@ def fetch_one(row, market):
     return clean_value(stock)
 
 
+def update_history(markets):
+    """Append today's fair values to data/history.json (one record per day)
+    and score past fair values against later prices, so valuation accuracy
+    is measured instead of assumed."""
+    today = date.today().isoformat()
+    history = []
+    if HISTORY.exists():
+        try:
+            history = json.loads(HISTORY.read_text(encoding="utf-8"))
+            if not isinstance(history, list):
+                history = []
+        except (OSError, json.JSONDecodeError):
+            history = []
+    records = [
+        {"ticker": stock["ticker"], "market": market, "price": stock.get("price"),
+         "fair_value": stock.get("fair_value"), "upside_pct": stock.get("upside_pct"),
+         "confidence": stock.get("confidence")}
+        for market, rows in markets.items() for stock in rows
+    ]
+    history = [h for h in history if h.get("date") != today]
+    history.append({"date": today, "records": records})
+    cutoff = (date.today() - timedelta(days=800)).isoformat()
+    history = sorted((h for h in history if h.get("date", "") >= cutoff),
+                     key=lambda h: h["date"])
+    HISTORY.write_text(json.dumps(history, ensure_ascii=False), encoding="utf-8")
+
+    by_date = {h["date"]: {r["ticker"]: r for r in h["records"]} for h in history}
+    horizons = {}
+    for days in (30, 90, 180, 365):
+        errors, hits, total = [], 0, 0
+        for past_date, past_records in by_date.items():
+            later_date = (date.fromisoformat(past_date) + timedelta(days=days)).isoformat()
+            later = by_date.get(later_date)
+            if not later:
+                continue
+            for ticker, past in past_records.items():
+                now = later.get(ticker)
+                if not now or not past.get("fair_value") or not now.get("price"):
+                    continue
+                errors.append(abs(past["fair_value"] - now["price"]) / now["price"] * 100)
+                if past.get("price") and past.get("upside_pct") is not None:
+                    total += 1
+                    moved_up = now["price"] > past["price"]
+                    if (past["upside_pct"] > 0) == moved_up:
+                        hits += 1
+        if errors:
+            errors.sort()
+            horizons[str(days)] = {
+                "samples": len(errors),
+                "median_error_pct": round(errors[len(errors) // 2], 1),
+                "direction_hit_rate_pct": round(hits / total * 100, 1) if total else None,
+            }
+    return {"tracked_days": len(history),
+            "first_date": history[0]["date"] if history else today,
+            "horizons": horizons}
+
+
 def main():
     universe = get_universe()
     markets = {"TW": [], "US": []}
@@ -213,8 +271,10 @@ def main():
             markets[market].append(stock)
             print(f"{market} {stock['ticker']}: {stock['valuation_status']}")
 
+    accuracy = update_history(markets)
     payload = {
-        "schema_version": 2,
+        "schema_version": 3,
+        "accuracy": accuracy,
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "warning": (
             "股票池為候選觀察清單，非每日即時市值排名；行情可能延遲或缺漏。"
