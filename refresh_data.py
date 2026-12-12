@@ -62,6 +62,7 @@ def fetch_one(row, market):
         "sector": None,
         "industry": None,
         "forward_eps": None,
+        "trailing_eps": None,
         "forward_ebitda": None,  # legacy compatibility alias; not a forward estimate
         "forward_fcf": None,     # legacy compatibility alias; not a forward estimate
         "revenue": None,         # legacy compatibility alias
@@ -119,6 +120,7 @@ def fetch_one(row, market):
         stock["market_cap"] = number_or_none(info.get("marketCap"))
         stock["currency"] = info.get("currency") or stock["currency"]
         stock["forward_eps"] = number_or_none(info.get("forwardEps"))
+        stock["trailing_eps"] = number_or_none(info.get("trailingEps"))
         stock["bvps"] = number_or_none(info.get("bookValue"))
         stock["roe"] = number_or_none(info.get("returnOnEquity"))
 

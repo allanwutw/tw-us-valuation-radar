@@ -293,10 +293,19 @@ def data_quality_check(f):
     return issues
 
 
+def _normalized_eps(f):
+    """Cap forward EPS at trailing EPS x1.3 to avoid one-year forecast spikes
+    (e.g. cyclical peak forecasts) inflating the PE valuation."""
+    forward, trailing = f.get("forward_eps"), f.get("trailing_eps")
+    if safe_positive(forward) and safe_positive(trailing):
+        return min(forward, trailing * 1.3)
+    return forward if safe_positive(forward) else trailing
+
+
 def _scenario_values(f, a, scenario):
     growth = a.get(f"growth_{scenario}", a.get("growth_base", 0.05))
     wacc = a.get(f"wacc_{scenario}", a.get("wacc", 0.10))
-    eps = f.get("forward_eps")
+    eps = _normalized_eps(f)
     bvps = f.get("bvps")
     ebitda = f.get("trailing_ebitda", f.get("forward_ebitda"))
     fcf = f.get("trailing_fcf", f.get("forward_fcf"))
@@ -305,67 +314,65 @@ def _scenario_values(f, a, scenario):
     dividend = f.get("dividend_rate")
     net_debt, shares, market_cap = f.get("net_debt"), f.get("diluted_shares"), f.get("market_cap")
     fcf_margin = f.get("fcf_margin_ttm", f.get("fcf_margin"))
+    # Model set kept deliberately small. Sales-based models (P/S, EV/Sales,
+    # revenue-exit DCF) were removed: a fixed sales multiple is invalid across
+    # companies whose net margins range from ~1% (assemblers) to >50%, and was
+    # the main source of extreme fair values (e.g. >10x price for low-margin
+    # high-revenue companies). Exit-multiple DCFs double-count growth.
     v = {}
-    v["DCF_Growth_Exit_5Y"] = dcf_gordon_per_share(
-        fcf, growth, wacc, a.get("terminal_growth", 0.025), net_debt, shares)
-    v["DCF_Revenue_Exit_5Y"] = dcf_revenue_exit_per_share(
-        revenue, growth, fcf_margin, wacc,
-        a.get(f"ev_sales_{scenario}", a.get("ev_sales_base", 3.0)), net_debt, shares)
-    v["DCF_EBITDA_Exit_5Y"] = dcf_ebitda_exit_per_share(
-        fcf, ebitda, growth, wacc,
-        a.get(f"ev_ebitda_{scenario}", a.get("ev_ebitda_base", 12.0)), net_debt, shares)
+    # DCF only when FCF conversion is meaningful; single-year FCF of
+    # low-margin companies is too volatile to anchor a valuation.
+    if finite_number(fcf_margin) and fcf_margin >= 0.05:
+        v["DCF_Growth_Exit_5Y"] = dcf_gordon_per_share(
+            fcf, growth, wacc, a.get("terminal_growth", 0.025), net_debt, shares)
+    else:
+        v["DCF_Growth_Exit_5Y"] = None
+    v["DCF_Revenue_Exit_5Y"] = None
+    v["DCF_EBITDA_Exit_5Y"] = None
     coe = a.get(f"cost_of_equity_{scenario}", a.get("cost_of_equity", 0.10))
     stable_growth = a.get(f"ddm_stable_growth_{scenario}",
                           a.get("ddm_stable_growth", 0.02))
     high_growth = a.get(f"ddm_high_growth_{scenario}",
                         a.get("ddm_high_growth", 0.06))
-    v["DDM_Stable"] = ddm_stable(dividend, coe, stable_growth)
-    v["DDM_Multistage"] = ddm_multistage(
-        dividend, coe, high_growth, stable_growth, 5)
+    # DDM only for meaningful dividend payers; for low-yield growth stocks it
+    # mechanically produces a tiny value that distorts the aggregate.
+    price = f.get("price")
+    dividend_yield = (dividend / price) if safe_positive(dividend) and safe_positive(price) else 0
+    v["DDM_Stable"] = None
+    v["DDM_Multistage"] = (
+        ddm_multistage(dividend, coe, high_growth, stable_growth, 5)
+        if dividend_yield >= 0.015 else None
+    )
     v["PE"] = pe_value(eps, a.get(f"pe_{scenario}"))
-    v["EV_Sales"] = ev_sales_value(
-        revenue, a.get(f"ev_sales_{scenario}", a.get("ev_sales_base")), net_debt, shares)
-    v["EV_EBIT"] = ev_ebit_value(ebit, a.get(f"ev_ebit_{scenario}", a.get("ev_ebit_base")), net_debt, shares)
+    v["EV_Sales"] = None
+    v["EV_EBIT"] = None
     v["EV_EBITDA"] = ev_ebitda_value(
         ebitda, a.get(f"ev_ebitda_{scenario}", a.get("ev_ebitda_base")), net_debt, shares)
-    v["PS"] = ps_value(revenue, market_cap, shares, a.get(f"ps_{scenario}", a.get("ps_base")))
-    v["PB"] = pb_value(bvps, a.get(f"pb_{scenario}"))
+    v["PS"] = None
+    # Book value only anchors financial companies; for high-ROE operating
+    # companies PB mechanically understates value.
+    v["PB"] = pb_value(bvps, a.get(f"pb_{scenario}")) if is_financial_sector(f) else None
     return v
 
 
 def _aggregate_models(model_values, f, a):
-    # Equal share within each family; family caps prevent correlated methods
-    # (e.g. P/S and EV/Sales, or three DCF variants) dominating the result.
+    # Median of the eligible models. A weighted mean let one extreme model
+    # (e.g. a sales multiple at 10x price) pull the fair value far away even
+    # after down-weighting; the median cannot be moved by a single outlier.
     if is_financial_sector(f):
-        families = {
-            "earnings": (0.35, ("PE",)),
-            "book": (0.45, ("PB",)),
-            "dividend": (0.20, ("DDM_Stable", "DDM_Multistage")),
-        }
+        names = ("PE", "PB", "DDM_Multistage")
     else:
-        families = {
-            "dcf": (0.30, ("DCF_Growth_Exit_5Y", "DCF_Revenue_Exit_5Y", "DCF_EBITDA_Exit_5Y")),
-            "earnings": (0.20, ("PE",)),
-            "enterprise_profit": (0.20, ("EV_EBIT", "EV_EBITDA")),
-            "sales": (0.15, ("EV_Sales", "PS")),
-            "book": (0.05, ("PB",)),
-            "dividend": (0.10, ("DDM_Stable", "DDM_Multistage")),
-        }
-    vals, weights = [], []
-    active_families = []
-    for family, (family_weight, names) in families.items():
-        available = [name for name in names if safe_positive(model_values.get(name))]
-        if available:
-            active_families.append((family_weight, available))
-    total_family_weight = sum(w for w, _ in active_families)
-    for family_weight, names in active_families:
-        each_weight = (family_weight / total_family_weight) / len(names)
-        for name in names:
-            vals.append(model_values[name])
-            weights.append(each_weight)
-    value, pairs, outlier = robust_weighted(vals, weights)
-    raw = weighted(vals, weights)
-    return value, raw, pairs, outlier, [name for _, names in active_families for name in names]
+        names = ("PE", "EV_EBITDA", "DCF_Growth_Exit_5Y", "DDM_Multistage")
+    used = [name for name in names if safe_positive(model_values.get(name))]
+    vals = sorted(model_values[name] for name in used)
+    if not vals:
+        return None, None, [], False, []
+    n = len(vals)
+    median = vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2
+    raw = sum(vals) / n
+    outlier = n >= 2 and vals[-1] / vals[0] > 3.0
+    pairs = [(model_values[name], 1.0) for name in used]
+    return median, raw, pairs, outlier, used
 
 
 def run_valuation(f, assumptions):
@@ -379,9 +386,9 @@ def run_valuation(f, assumptions):
 
     issues = data_quality_check(f)
     if had_outlier:
-        issues.append("不同估值模型差距過大，已進行離群值降權")
+        issues.append("不同估值模型差距過大，合理價採模型中位數")
     if bear_outlier or bull_outlier:
-        issues.append("Bear/Bull 情境存在模型離群值，已進行降權")
+        issues.append("Bear/Bull 情境模型差距過大，採中位數")
 
     price = f.get("price")
     fair_value_extreme = False
@@ -389,7 +396,7 @@ def run_valuation(f, assumptions):
         ratio = base / price
         if ratio > 2.0 or ratio < 0.50:
             issues.append(f"推估合理價與現價差距較大 ({ratio:.2f}x)，需檢查獲利正常化及估值倍數")
-        if ratio > 3.5 or ratio < 0.25:
+        if ratio > 2.5 or ratio < 0.40:
             fair_value_extreme = True
             issues.append(f"推估合理價與現價偏離過大 ({ratio:.2f}x)，觸發估值保護機制")
 
@@ -422,7 +429,7 @@ def run_valuation(f, assumptions):
         fair_value, status = None, "僅單一估值方法，暫不提供合理價"
     else:
         fair_value = base
-        status = "模型計算（已進行離群值檢查）" if had_outlier else "模型計算（需人工/資料源驗證假設）"
+        status = "模型計算（模型差距大，採中位數）" if had_outlier else "模型計算"
 
     return {
         "bear_value": bear if not fair_value_extreme else None,
@@ -445,7 +452,7 @@ def run_valuation(f, assumptions):
 def assumptions_for(industry):
     i = str(industry or "").lower()
     common = dict(
-        growth_base=0.06, growth_bear=0.02, growth_bull=0.10,
+        growth_base=0.04, growth_bear=0.01, growth_bull=0.07,
         wacc=0.10, wacc_bear=0.11, wacc_bull=0.09,
         terminal_growth=0.025,
         cost_of_equity=0.10, cost_of_equity_bear=0.115,
@@ -454,15 +461,15 @@ def assumptions_for(industry):
         ddm_stable_growth_base=0.02, ddm_stable_growth_bull=0.025,
         ddm_high_growth=0.06, ddm_high_growth_bear=0.02,
         ddm_high_growth_base=0.06, ddm_high_growth_bull=0.08,
-        pe_base=18, pe_bear=14, pe_bull=22,
+        pe_base=15, pe_bear=12, pe_bull=18,
         pb_base=2.5, pb_bear=1.7, pb_bull=3.2,
         ev_sales_base=3.0, ev_sales_bear=2.0, ev_sales_bull=4.0,
         ps_base=3.0, ps_bear=2.0, ps_bull=4.0,
         ev_ebit_base=15, ev_ebit_bear=11, ev_ebit_bull=19,
-        ev_ebitda_base=13, ev_ebitda_bear=10, ev_ebitda_bull=16,
+        ev_ebitda_base=11, ev_ebitda_bear=9, ev_ebitda_bull=13,
     )
     if any(k in i for k in ("financial", "bank", "insurance", "金融", "銀行", "保險")):
-        common.update(pe_base=12, pe_bear=9, pe_bull=15,
+        common.update(pe_base=11, pe_bear=9, pe_bull=13,
                       pb_base=1.2, pb_bear=0.8, pb_bull=1.6,
                       cost_of_equity=0.11,
                       cost_of_equity_bear=0.125, cost_of_equity_base=0.11,
@@ -472,11 +479,11 @@ def assumptions_for(industry):
                       ddm_high_growth=0.04, ddm_high_growth_bear=0.01,
                       ddm_high_growth_base=0.04, ddm_high_growth_bull=0.06)
     elif any(k in i for k in ("semiconductor", "technology", "software", "半導體", "科技")):
-        common.update(growth_base=0.10, growth_bear=0.04, growth_bull=0.16,
-                      pe_base=24, pe_bear=18, pe_bull=30,
+        common.update(growth_base=0.07, growth_bear=0.03, growth_bull=0.12,
+                      pe_base=20, pe_bear=16, pe_bull=24,
                       pb_base=4, pb_bear=2.5, pb_bull=6,
                       ev_sales_base=5, ev_sales_bear=3, ev_sales_bull=7,
                       ps_base=5, ps_bear=3, ps_bull=7,
                       ev_ebit_base=20, ev_ebit_bear=15, ev_ebit_bull=25,
-                      ev_ebitda_base=18, ev_ebitda_bear=13, ev_ebitda_bull=23)
+                      ev_ebitda_base=15, ev_ebitda_bear=12, ev_ebitda_bull=18)
     return common
