@@ -3,8 +3,8 @@ name: Refresh Valuation Radar and Deploy Pages
 on:
   workflow_dispatch:
   schedule:
-    # 09:30 UTC = 17:30 Asia/Taipei, Monday-Friday
-    - cron: "30 9 * * 1-5"
+    # 09:37 UTC = 17:37 Asia/Taipei, Monday-Friday
+    - cron: "37 9 * * 1-5"
 
 permissions:
   contents: write
