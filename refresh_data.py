@@ -7,7 +7,7 @@ from pathlib import Path
 import yfinance as yf
 
 from universe import get_universe
-from valuation_engine import run_valuation, assumptions_for
+from valuation_engine import run_valuation, assumptions_for, classify_company_type
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -50,7 +50,7 @@ def clean_value(value):
         return str(value)
 
 
-def fetch_one(row, market):
+def fetch_one(row, market, defer_valuation=False):
     ticker = row["ticker"]
     curated_name = row.get("display_name") or row.get("name") or ticker
     stock = {
@@ -176,14 +176,8 @@ def fetch_one(row, market):
             "未能確認回傳代號／股票類型；不代表股票代號必然錯誤"
         )
 
-        valuation = run_valuation(stock, assumptions_for(stock.get("industry") or stock["sector"]))
-        # Always preserve the engine's status and diagnostics, including when
-        # fair_value is intentionally suppressed.
-        stock.update(valuation)
-        if stock["fair_value"] is not None and stock["price"] not in (None, 0):
-            stock["upside_pct"] = (stock["fair_value"] / stock["price"] - 1) * 100
-        elif stock["fair_value"] is None:
-            stock["upside_pct"] = None
+        if not defer_valuation:
+            apply_valuation(stock)
 
         stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + (
             "EBITDA／自由現金流／營收／EBIT 採 Yahoo Finance trailing/current 欄位，非分析師 Forward 預估；DCF 僅將其作為最近可得基期，結果須視為粗略情境估值；股利採年化或近年股利欄位。"
@@ -205,6 +199,108 @@ def fetch_one(row, market):
     return clean_value(stock)
 
 
+
+def _median(values):
+    vals = sorted(values)
+    if not vals:
+        return None
+    n = len(vals)
+    return vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2
+
+
+def peer_medians(markets):
+    """Industry (fallback sector) peer medians of market PE and EV/EBITDA.
+    Extreme observations are excluded; groups need enough members."""
+    groups = {}
+    for rows in markets.values():
+        for stock in rows:
+            for key in (stock.get("industry"), stock.get("sector")):
+                if key:
+                    groups.setdefault(key, []).append(stock)
+    result = {}
+    for key, rows in groups.items():
+        pes, evs = [], []
+        for stock in rows:
+            price, eps = stock.get("price"), stock.get("forward_eps")
+            if price and eps and eps > 0:
+                pe = price / eps
+                if 4 <= pe <= 60:
+                    pes.append(pe)
+            mcap, ebitda, nd = (stock.get("market_cap"),
+                                stock.get("trailing_ebitda"),
+                                stock.get("net_debt"))
+            if mcap and ebitda and ebitda > 0 and nd is not None:
+                ev = (mcap + nd) / ebitda
+                if 3 <= ev <= 40:
+                    evs.append(ev)
+        result[key] = {
+            "pe_median": _median(pes) if len(pes) >= 4 else None,
+            "ev_ebitda_median": _median(evs) if len(evs) >= 4 else None,
+            "pe_count": len(pes), "ev_count": len(evs),
+        }
+    return result
+
+
+def peer_for(stock, peers):
+    industry = peers.get(stock.get("industry")) or {}
+    sector = peers.get(stock.get("sector")) or {}
+    return {
+        "pe_median": industry.get("pe_median") or sector.get("pe_median"),
+        "ev_ebitda_median": (industry.get("ev_ebitda_median")
+                             or sector.get("ev_ebitda_median")),
+    }
+
+
+def apply_valuation(stock, peer=None):
+    valuation = run_valuation(
+        stock,
+        assumptions_for(stock.get("industry") or stock.get("sector"),
+                        sector=stock.get("sector"), peer=peer,
+                        company_type=classify_company_type(stock)))
+    stock.update(valuation)
+    if stock["fair_value"] is not None and stock["price"] not in (None, 0):
+        stock["upside_pct"] = (stock["fair_value"] / stock["price"] - 1) * 100
+    elif stock["fair_value"] is None:
+        stock["upside_pct"] = None
+
+
+
+def _split_accuracy(by_date, days, kind):
+    """Median error / direction hit rate split by model or sector.
+    Old history records without model_values/sector are skipped."""
+    buckets = {}
+    for past_date, past_records in by_date.items():
+        later = by_date.get((date.fromisoformat(past_date)
+                             + timedelta(days=days)).isoformat())
+        if not later:
+            continue
+        for ticker, past in past_records.items():
+            now = later.get(ticker)
+            if not now or not now.get("price"):
+                continue
+            if kind == "model":
+                items = (past.get("model_values") or {}).items()
+            else:
+                items = [(past.get("sector"), past.get("fair_value"))] \
+                    if past.get("sector") and past.get("fair_value") else []
+            for name, value in items:
+                if not value:
+                    continue
+                bucket = buckets.setdefault(name, {"errors": [], "hits": 0, "total": 0})
+                bucket["errors"].append(abs(value - now["price"]) / now["price"] * 100)
+                if past.get("price"):
+                    bucket["total"] += 1
+                    if (value > past["price"]) == (now["price"] > past["price"]):
+                        bucket["hits"] += 1
+    return {
+        name: {"samples": len(b["errors"]),
+               "median_error_pct": round(sorted(b["errors"])[len(b["errors"]) // 2], 1),
+               "direction_hit_rate_pct": round(b["hits"] / b["total"] * 100, 1)
+               if b["total"] else None}
+        for name, b in sorted(buckets.items()) if len(b["errors"]) >= 5
+    }
+
+
 def update_history(markets):
     """Append today's fair values to data/history.json (one record per day)
     and score past fair values against later prices, so valuation accuracy
@@ -221,7 +317,13 @@ def update_history(markets):
     records = [
         {"ticker": stock["ticker"], "market": market, "price": stock.get("price"),
          "fair_value": stock.get("fair_value"), "upside_pct": stock.get("upside_pct"),
-         "confidence": stock.get("confidence")}
+         "confidence": stock.get("confidence"),
+         "sector": stock.get("sector"),
+         "company_type": stock.get("company_type"),
+         "implied_growth_pct": stock.get("implied_growth_pct"),
+         "model_values": {k: round(v, 4) for k, v in
+                          (stock.get("model_values_base") or {}).items()
+                          if isinstance(v, (int, float)) and v > 0}}
         for market, rows in markets.items() for stock in rows
     ]
     history = [h for h in history if h.get("date") != today]
@@ -256,6 +358,8 @@ def update_history(markets):
                 "samples": len(errors),
                 "median_error_pct": round(errors[len(errors) // 2], 1),
                 "direction_hit_rate_pct": round(hits / total * 100, 1) if total else None,
+                "by_model": _split_accuracy(by_date, days, "model"),
+                "by_sector": _split_accuracy(by_date, days, "sector"),
             }
     return {"tracked_days": len(history),
             "first_date": history[0]["date"] if history else today,
@@ -267,13 +371,18 @@ def main():
     markets = {"TW": [], "US": []}
     for market, rows in universe.items():
         for row in rows:
-            stock = fetch_one(row, market)
+            stock = fetch_one(row, market, defer_valuation=True)
             markets[market].append(stock)
+    peers = peer_medians(markets)
+    for market, rows in markets.items():
+        for stock in rows:
+            if stock.get("valuation_status") != "資料取得失敗，暫不提供合理價":
+                apply_valuation(stock, peer_for(stock, peers))
             print(f"{market} {stock['ticker']}: {stock['valuation_status']}")
 
     accuracy = update_history(markets)
     payload = {
-        "schema_version": 3,
+        "schema_version": 4,
         "accuracy": accuracy,
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "warning": (

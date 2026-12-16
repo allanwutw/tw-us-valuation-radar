@@ -5,7 +5,7 @@ https://allanwutw.github.io/tw-us-valuation-radar/
 
 ## 運作方式
 
-- GitHub Actions 每週一至五台灣時間 17:30 自動執行 `refresh_data.py`，
+- GitHub Actions 每週一至五台灣時間 17:37 自動執行 `refresh_data.py`（19:07 備援觸發），
   以 yfinance 抓取行情與財務欄位，產生 `data/latest.json`，
   經 `validate_data.py` 驗證後 commit 並部署 GitHub Pages。
 - 前端為單一靜態頁 `index.html`，直接讀取 `data/latest.json`，手機友善。
@@ -13,19 +13,27 @@ https://allanwutw.github.io/tw-us-valuation-radar/
 
 ## 估值模型
 
-合理價為下列適用模型的中位數（Bear / Base / Bull 三情境）：
+合理價為適用模型的中位數（Bear / Base / Bull 三情境），依公司類型選模型
+（金融／週期／公用事業與高股息／成長／一般），至少三種適用模型才提供合理價；
+EPV（獲利能力價值）與 FCF 殖利率模型僅在模型不足三種時補位，不拖累成長股中位數。
 
-- PE：正規化 EPS（Forward EPS 上限為 Trailing EPS × 1.3，避免單年預估尖峰）
-  × 產業 PE 倍數（一般 15、科技/半導體 20、金融 11）
-- EV/EBITDA：一般 11、科技/半導體 15（金融股不適用）
-- DCF（5 年 + Gordon 終值）：僅在 FCF Margin ≥ 5% 時適用
+- PE：正規化 EPS × 倍數。週期股（航運、航空、鋼鐵、記憶體、面板、AI 伺服器組裝等）
+  用 through-cycle EPS（forward/trailing 較低者 × 0.75）與較低倍數，避免高峰獲利資本化；
+  一般公司 Forward EPS 上限為 Trailing × 1.3（預估尖峰 >1.6 倍時上限 × 1.1）
+- 倍數同業校準：PE 與 EV/EBITDA 以產業（不足時用 sector）同業中位數與預設倍數
+  50/50 混合，並設絕對上下限與相對預設 ±15%~+45% 的界線，避免校準製造極端值
+- EV/EBITDA：週期股 EBITDA 先 × 0.75 正規化（金融股不適用）
+- DCF（5 年 + Gordon 終值）：僅在 FCF Margin ≥ 5% 時適用；週期股 FCF × 0.70、成長上限 2%
 - DDM（多階段）：僅在股利率 ≥ 1.5% 時適用
-- PB：僅金融股適用
+- PB 與剩餘收益（Residual Income）：僅金融股適用
+- 反推 DCF：個股詳情顯示現價隱含的 5 年 FCF 成長率，與合理價對照
+- 準確度追蹤：`data/history.json` 每日記錄合理價與各模型估值、sector、公司類型，
+  滿 30 天後顯示整體及分模型／分 sector 的方向命中率與中位誤差
 
 已移除 P/S、EV/Sales、營收退出 DCF 等營收倍數模型：固定營收倍數無法跨越
 淨利率 1%（組裝廠）到 50% 以上的公司，是過去極端合理價的主要來源。
 
-合理價與現價比值 > 2.5 或 < 0.4 時不提供合理價；資料不足或僅單一模型時亦然。
+合理價與現價比值 > 2.5 或 < 0.4 時不提供合理價；資料不足或適用模型不足三種時亦然。模型分歧越大，信心度扣分越多。
 
 ## 注意
 

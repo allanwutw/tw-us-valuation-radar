@@ -298,13 +298,97 @@ def data_quality_check(f):
     return issues
 
 
-def _normalized_eps(f):
-    """Cap forward EPS at trailing EPS x1.3 to avoid one-year forecast spikes
-    (e.g. cyclical peak forecasts) inflating the PE valuation."""
+CYCLICAL_TICKERS = {
+    # memory / panel names whose peak-cycle EPS must not be capitalised
+    "MU", "6770.TW", "2408.TW", "2344.TW", "2337.TW", "2409.TW",
+    "3481.TW", "6116.TW", "2603.TW", "2609.TW", "2615.TW", "2618.TW",
+    "2002.TW", "2014.TW", "2027.TW", "3231.TW", "2382.TW",
+}
+CYCLICAL_TERMS = ("marine shipping", "airlines", "steel", "aluminum",
+                  "copper", "coal", "oil & gas", "航運", "航空", "鋼鐵", "面板")
+
+
+def classify_company_type(f):
+    """Model-eligibility class: financial / cyclical / utility_dividend /
+    growth / general. Also treats an extreme forward/trailing EPS spike as
+    cyclical-like, since peak forecasts are the main optimism source."""
+    if is_financial_sector(f):
+        return "financial"
+    ticker = str(f.get("ticker") or "").upper()
+    text = f"{f.get('sector') or ''} {f.get('industry') or ''}".lower()
+    if ticker in CYCLICAL_TICKERS or any(k in text for k in CYCLICAL_TERMS):
+        return "cyclical"
     forward, trailing = f.get("forward_eps"), f.get("trailing_eps")
+    if safe_positive(forward) and safe_positive(trailing) and forward / trailing > 2.2:
+        return "cyclical"
+    price, dividend = f.get("price"), f.get("dividend_rate")
+    div_yield = dividend / price if safe_positive(dividend) and safe_positive(price) else 0
+    if "utilit" in text or "telecom" in text or div_yield >= 0.035:
+        return "utility_dividend"
+    if any(k in text for k in ("semiconductor", "software", "technology",
+                                "internet", "biotechnology")):
+        return "growth"
+    return "general"
+
+
+def _normalized_eps(f):
+    """Through-cycle EPS. Cyclicals: haircut the lower of forward/trailing
+    so peak-cycle earnings are not capitalised at a normal multiple.
+    Others: cap forward EPS at trailing x1.3 (forecast-spike guard)."""
+    forward, trailing = f.get("forward_eps"), f.get("trailing_eps")
+    if classify_company_type(f) == "cyclical":
+        vals = [v for v in (forward, trailing) if safe_positive(v)]
+        return min(vals) * 0.75 if vals else None
     if safe_positive(forward) and safe_positive(trailing):
-        return min(forward, trailing * 1.3)
+        cap = 1.1 if forward / trailing > 1.6 else 1.3
+        return min(forward, trailing * cap)
     return forward if safe_positive(forward) else trailing
+
+
+def residual_income_value(bvps, roe, cost_of_equity, growth=0.02):
+    """Residual-income (excess-return) value for financials:
+    BVPS x [1 + (ROE-CoE)/(CoE-g)], bounded to a sane PB range."""
+    if not all(finite_number(v) for v in (bvps, roe, cost_of_equity)):
+        return None
+    if bvps <= 0 or cost_of_equity <= growth:
+        return None
+    ratio = clamp(1 + (roe - cost_of_equity) / (cost_of_equity - growth), 0.4, 3.5)
+    return bvps * ratio
+
+
+def fcf_yield_value(fcf, shares, required_yield):
+    if not all(safe_positive(v) for v in (fcf, shares, required_yield)):
+        return None
+    return (fcf / shares) / required_yield
+
+
+def implied_growth_rate(price, fcf0, wacc, terminal_growth, net_debt, shares):
+    """Reverse DCF: 5-year FCF growth rate that makes DCF value = price.
+    Bisection on [-20%, +60%]; None when FCF data cannot support it."""
+    if not all(finite_number(v) for v in (price, fcf0, wacc, terminal_growth, net_debt, shares)):
+        return None
+    if price <= 0 or fcf0 <= 0 or shares <= 0:
+        return None
+    lo, hi = -0.20, 0.50
+    def value(g):
+        return dcf_gordon_per_share(fcf0, g, wacc, terminal_growth, net_debt, shares)
+    v_lo, v_hi = value(lo), value(hi)
+    if v_lo is None or v_hi is None:
+        return None
+    if price <= v_lo:
+        return lo
+    if price >= v_hi:
+        return hi
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        v = value(mid)
+        if v is None:
+            return None
+        if v < price:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
 
 
 def _scenario_values(f, a, scenario):
@@ -314,6 +398,14 @@ def _scenario_values(f, a, scenario):
     bvps = f.get("bvps")
     ebitda = f.get("trailing_ebitda", f.get("forward_ebitda"))
     fcf = f.get("trailing_fcf", f.get("forward_fcf"))
+    company_type = classify_company_type(f)
+    if company_type == "cyclical":
+        # Normalise peak-cycle cash earnings too, and cap DCF growth.
+        if finite_number(ebitda):
+            ebitda = ebitda * 0.75
+        if finite_number(fcf):
+            fcf = fcf * 0.70
+        growth = min(growth, 0.02)
     revenue = f.get("trailing_revenue", f.get("revenue"))
     ebit = f.get("trailing_ebit", f.get("ebit"))
     dividend = f.get("dividend_rate")
@@ -357,6 +449,31 @@ def _scenario_values(f, a, scenario):
     # Book value only anchors financial companies; for high-ROE operating
     # companies PB mechanically understates value.
     v["PB"] = pb_value(bvps, a.get(f"pb_{scenario}")) if is_financial_sector(f) else None
+    # Residual income anchors financials alongside PB/DDM.
+    v["Residual_Income"] = (
+        residual_income_value(bvps, f.get("roe"), coe, stable_growth)
+        if is_financial_sector(f) else None
+    )
+    # FCF-yield value: cash earnings capitalised at a required yield.
+    # Only with a meaningful FCF margin; excluded for cyclicals (volatile FCF).
+    req_yield = {"bear": 0.105, "base": 0.09, "bull": 0.08}.get(scenario, 0.09)
+    v["FCF_Yield"] = (
+        fcf_yield_value(fcf, shares, req_yield)
+        if company_type != "cyclical" and finite_number(fcf_margin)
+        and fcf_margin >= 0.03 else None
+    )
+    # Earnings-power value: after-tax EBIT capitalised at WACC (no growth).
+    # Gives a third, conservative anchor when DCF/DDM do not apply.
+    if not safe_positive(ebit) and safe_positive(ebitda):
+        ebit = ebitda * 0.85  # D&A proxy when EBIT is not reported
+    ebit_adj = ebit * 0.75 if company_type == "cyclical" and finite_number(ebit) else ebit
+    v["EPV"] = (
+        (ebit_adj * 0.8 / wacc - net_debt) / shares
+        if safe_positive(ebit_adj) and finite_number(net_debt)
+        and safe_positive(shares) and wacc > 0 else None
+    )
+    if v["EPV"] is not None and not safe_positive(v["EPV"]):
+        v["EPV"] = None
     return v
 
 
@@ -364,11 +481,24 @@ def _aggregate_models(model_values, f, a):
     # Median of the eligible models. A weighted mean let one extreme model
     # (e.g. a sales multiple at 10x price) pull the fair value far away even
     # after down-weighting; the median cannot be moved by a single outlier.
-    if is_financial_sector(f):
-        names = ("PE", "PB", "DDM_Multistage")
-    else:
+    company_type = classify_company_type(f)
+    if company_type == "financial":
+        names = ("PE", "PB", "DDM_Multistage", "Residual_Income")
+    elif company_type == "cyclical":
+        names = ("PE", "EV_EBITDA", "DCF_Growth_Exit_5Y", "DDM_Multistage")
+    elif company_type == "utility_dividend":
+        names = ("DDM_Multistage", "PE", "EV_EBITDA", "DCF_Growth_Exit_5Y")
+    else:  # growth / general
         names = ("PE", "EV_EBITDA", "DCF_Growth_Exit_5Y", "DDM_Multistage")
     used = [name for name in names if safe_positive(model_values.get(name))]
+    if len(used) < 3:
+        # Conservative cash anchors only supplement, never drag the median
+        # of a growth company that already has three primary models.
+        for extra in ("EPV", "FCF_Yield"):
+            if extra not in used and safe_positive(model_values.get(extra)):
+                used.append(extra)
+            if len(used) >= 3:
+                break
     vals = sorted(model_values[name] for name in used)
     if not vals:
         return None, None, [], False, []
@@ -416,7 +546,14 @@ def run_valuation(f, assumptions):
     confidence = 45 + completeness * 30 + quality * 0.25
     if had_outlier:
         confidence -= 12
-    if len(used_pairs) < 2:
+    used_vals = [v for v, _ in used_pairs]
+    if len(used_vals) >= 2:
+        dispersion = max(used_vals) / min(used_vals)
+        if dispersion > 5:
+            confidence -= 10
+        elif dispersion > 2:
+            confidence -= 5
+    if len(used_pairs) < 3:
         confidence -= 15
     if len(issues) >= 2:
         confidence -= 8
@@ -432,8 +569,8 @@ def run_valuation(f, assumptions):
         fair_value, status = None, "資料或估值結果偏離過大，暫不提供合理價"
     elif base is None:
         fair_value, status = None, "資料不足，暫不提供合理價"
-    elif len(used_pairs) < 2:
-        fair_value, status = None, "僅單一估值方法，暫不提供合理價"
+    elif len(used_pairs) < 3:
+        fair_value, status = None, "適用估值模型不足三種，暫不提供合理價"
     else:
         fair_value = base
         status = "模型計算（模型差距大，採中位數）" if had_outlier else "模型計算"
@@ -453,10 +590,23 @@ def run_valuation(f, assumptions):
         "valuation_status": status,
         "valuation_anomalies": issues,
         "outlier_adjusted": had_outlier,
+        "company_type": classify_company_type(f),
+        "normalized_eps": _normalized_eps(f),
+        "peer_pe_multiple": assumptions.get("peer_pe_multiple"),
+        "peer_ev_ebitda_multiple": assumptions.get("peer_ev_ebitda_multiple"),
+        "implied_growth_pct": (
+            round(ig * 100, 1) if (ig := implied_growth_rate(
+                price,
+                (f.get("trailing_fcf") or 0) * (0.70 if classify_company_type(f) == "cyclical" else 1.0)
+                if finite_number(f.get("trailing_fcf")) else None,
+                assumptions.get("wacc", 0.10),
+                assumptions.get("terminal_growth", 0.025),
+                f.get("net_debt"), f.get("diluted_shares"))) is not None else None
+        ),
     }
 
 
-def assumptions_for(industry):
+def assumptions_for(industry, sector=None, peer=None, company_type=None):
     i = str(industry or "").lower()
     common = dict(
         growth_base=0.04, growth_bear=0.01, growth_bull=0.07,
@@ -493,4 +643,37 @@ def assumptions_for(industry):
                       ps_base=5, ps_bear=3, ps_bull=7,
                       ev_ebit_base=20, ev_ebit_bear=15, ev_ebit_bull=25,
                       ev_ebitda_base=15, ev_ebitda_bear=12, ev_ebitda_bull=18)
+    if company_type == "cyclical":
+        # Peak-cycle earnings get trough multiples, not normal ones.
+        common.update(pe_base=min(common["pe_base"], 10),
+                      ev_ebitda_base=min(common["ev_ebitda_base"], 7),
+                      growth_base=min(common["growth_base"], 0.02))
+    # Bounded peer calibration: blend the default multiple 50/50 with the
+    # sector/industry peer median, hard-capped so calibration can never
+    # reintroduce extremes (an earlier unbounded peer simulation was
+    # unreliable). Bear/bull keep a fixed spread around the blended base.
+    peer = peer or {}
+    if company_type == "financial":
+        pe_floor, pe_cap, ev_floor, ev_cap = 7, 16, 6, 14
+    elif company_type == "cyclical":
+        pe_floor, pe_cap, ev_floor, ev_cap = 6, 12, 5, 10
+    else:
+        pe_floor, pe_cap, ev_floor, ev_cap = 8, 28, 6, 20
+    if safe_positive(peer.get("pe_median")):
+        blended = clamp(0.5 * common["pe_base"] + 0.5 * peer["pe_median"],
+                        max(pe_floor, common["pe_base"] * 0.85),
+                        min(pe_cap, common["pe_base"] * 1.45))
+        common.update(pe_base=round(blended, 2),
+                      pe_bear=round(blended * 0.8, 2),
+                      pe_bull=round(blended * 1.2, 2),
+                      peer_pe_multiple=round(peer["pe_median"], 2))
+    if safe_positive(peer.get("ev_ebitda_median")) and company_type != "financial":
+        blended = clamp(0.5 * common["ev_ebitda_base"]
+                        + 0.5 * peer["ev_ebitda_median"],
+                        max(ev_floor, common["ev_ebitda_base"] * 0.85),
+                        min(ev_cap, common["ev_ebitda_base"] * 1.45))
+        common.update(ev_ebitda_base=round(blended, 2),
+                      ev_ebitda_bear=round(blended * 0.82, 2),
+                      ev_ebitda_bull=round(blended * 1.18, 2),
+                      peer_ev_ebitda_multiple=round(peer["ev_ebitda_median"], 2))
     return common
