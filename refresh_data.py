@@ -60,8 +60,19 @@ STOCK_FUND_FIELDS = (
     "beta", "analyst_target", "analyst_count",
     "universe_verified", "verification_detail",
 )
-ETF_FUNDS_FIELDS = ("expense_ratio_pct", "top_holdings", "holdings_fallback",
-                    "holdings_source", "holdings_as_of")
+ETF_FUNDS_FIELDS = ("expense_ratio_pct", "top_holdings", "constituent_weights",
+                    "holdings_count", "holdings_total_weight_pct",
+                    "holdings_fallback", "holdings_source", "holdings_as_of")
+# MoneyDJ basic0007b lists every holding (0050: 51 rows incl. the 50
+# constituents; SPYM ~502; VTI >1,100). Parse all rows from the same
+# single page request, but persist compactly: top-20 with names for
+# display plus [ticker, weight] pairs only for constituents in the
+# radar universe (the only ones valuation can use), so latest.json
+# does not balloon with thousands of unusable names.
+MONEYDJ_MAX_HOLDINGS = 2000
+ETF_DISPLAY_HOLDINGS = 20
+RADAR_TICKERS = {row["ticker"].upper()
+                 for rows in get_universe().values() for row in rows}
 
 
 def number_or_none(value):
@@ -589,6 +600,26 @@ def fetch_one(row, market, bars=None, defer_valuation=False):
     return clean_value(stock)
 
 
+def compact_holdings(holdings):
+    """Split a full holdings list into display + valuation storage.
+
+    Returns dict with top-20 named holdings, compact [ticker, weight]
+    pairs for every constituent in the radar universe, the full
+    constituent count and summed weight. Valuation therefore uses all
+    mapped constituents (0050 all 50, SPYM/VTI every mapped name),
+    while latest.json stays small."""
+    ordered = sorted(holdings, key=lambda h: -h["weight_pct"])
+    return {
+        "top_holdings": ordered[:ETF_DISPLAY_HOLDINGS],
+        "constituent_weights": [
+            [h["ticker"].upper(), h["weight_pct"]] for h in ordered
+            if h["ticker"].upper() in RADAR_TICKERS],
+        "holdings_count": len(ordered),
+        "holdings_total_weight_pct": round(
+            sum(h["weight_pct"] for h in ordered), 2),
+    }
+
+
 def fetch_009815_holdings():
     """009815 (UOB AM Taiwan): Yahoo has no funds_data. Fetch full
     holdings from etfinfo.tw (issuer-disclosed snapshot, top-10 cross-
@@ -626,8 +657,10 @@ def fetch_moneydj_holdings(ticker, market):
     """Full constituent holdings from MoneyDJ (basic0007b = 全部持股).
     TW ETFs: etfid=<code>.tw; US ETFs: etfid=<code>. Constituent codes
     arrive as 2330.TW / AAPL.US / 005930.KS; map .US to bare US ticker,
-    keep .TW/.TWO, leave other markets unmatched. Returns
-    (top-50 holdings, as_of) or raises."""
+    keep .TW/.TWO, leave other markets unmatched. The page lists all
+    holdings, so parse every row (safety cap MONEYDJ_MAX_HOLDINGS);
+    storage compaction happens in compact_holdings(). Returns
+    (all holdings, as_of) or raises."""
     code = ticker.split(".")[0]
     etfid = f"{code}.tw" if market == "TW" else code
     url = ("https://www.moneydj.com/etf/x/basic/basic0007b.xdjhtm"
@@ -663,7 +696,7 @@ def fetch_moneydj_holdings(ticker, market):
             f"MoneyDJ holdings parse invalid {ticker}: "
             f"n={len(holdings)} total={total:.1f}")
     holdings.sort(key=lambda h: -h["weight_pct"])
-    return holdings[:50], as_of
+    return holdings[:MONEYDJ_MAX_HOLDINGS], as_of
 
 
 def fetch_etf(row, bars=None):
@@ -690,6 +723,9 @@ def fetch_etf(row, bars=None):
         "aum": None,
         "category": None,
         "top_holdings": [],
+        "constituent_weights": [],
+        "holdings_count": None,
+        "holdings_total_weight_pct": None,
         "holdings_source": None,
         "holdings_as_of": None,
         "constituent_coverage_pct": None,
@@ -747,12 +783,15 @@ def fetch_etf(row, bars=None):
         entry = CACHE.get(ticker)
         funds_fields = None
         # Equity-ETF caches predating the MoneyDJ source hold Yahoo
-        # top-10 (or 009815 fallback) weights: refetch once to switch.
+        # top-10 (or 009815 fallback) weights, and caches predating
+        # full-holdings parsing hold only the top 50: refetch once.
         equity_etf = (row["asset_class"] not in ("債券", "商品（黃金）")
                       and ticker not in MONEYDJ_EQUITY_EXCLUDE)
-        if equity_etf and entry and not str(
-                entry.get("fields", {}).get("holdings_source") or ""
-        ).startswith("MoneyDJ"):
+        if equity_etf and entry and (
+                not str(entry.get("fields", {}).get("holdings_source")
+                        or "").startswith("MoneyDJ")
+                or "constituent_weights" not in entry.get("fields", {})
+                or "holdings_count" not in entry.get("fields", {})):
             entry = None
         if entry and entry.get("kind") == "etf_funds" and not cache_due(ticker):
             funds_fields = copy.deepcopy(entry["fields"])
@@ -764,19 +803,21 @@ def fetch_etf(row, bars=None):
                     instrument = yf.Ticker(ticker)
                     funds = instrument.funds_data
                     result = {"expense_ratio_pct": None, "top_holdings": [],
+                              "constituent_weights": [], "holdings_count": None,
+                              "holdings_total_weight_pct": None,
                               "holdings_fallback": False,
                               "holdings_source": None, "holdings_as_of": None}
                     if equity_etf:
                         try:
                             holdings, as_of = fetch_moneydj_holdings(
                                 ticker, market)
-                            result["top_holdings"] = holdings
+                            result.update(compact_holdings(holdings))
                             result["holdings_source"] = "MoneyDJ 持股明細"
                             result["holdings_as_of"] = as_of
                         except Exception:
                             if ticker == "009815.TWO":
                                 holdings, as_of = fetch_009815_holdings()
-                                result["top_holdings"] = holdings
+                                result.update(compact_holdings(holdings))
                                 result["holdings_source"] = \
                                     "etfinfo.tw（投信揭露，MoneyDJ 失敗備援）"
                                 result["holdings_as_of"] = as_of
@@ -808,6 +849,9 @@ def fetch_etf(row, bars=None):
                                     "name": str(hrow.get("Name") or symbol),
                                     "weight_pct": round(weight * 100, 2),
                                 })
+                        if result["top_holdings"]:
+                            result.update(compact_holdings(
+                                result["top_holdings"]))
                     return result
                 funds_fields = with_retry(f"funds {ticker}", _funds, "funds_calls",
                                           attempts=2)
@@ -831,15 +875,20 @@ def fetch_etf(row, bars=None):
         if funds_fields:
             etf["expense_ratio_pct"] = funds_fields.get("expense_ratio_pct")
             etf["top_holdings"] = funds_fields.get("top_holdings") or []
+            etf["constituent_weights"] = \
+                funds_fields.get("constituent_weights") or []
+            etf["holdings_count"] = funds_fields.get("holdings_count")
+            etf["holdings_total_weight_pct"] = \
+                funds_fields.get("holdings_total_weight_pct")
             if funds_fields.get("holdings_fallback"):
                 etf["holdings_fallback"] = True
             etf["holdings_source"] = funds_fields.get("holdings_source")
             etf["holdings_as_of"] = funds_fields.get("holdings_as_of")
         if not etf["top_holdings"] and ticker in ETF_FALLBACK_HOLDINGS:
-            etf["top_holdings"] = [
+            etf.update(compact_holdings([
                 {"ticker": sym, "name": sym, "weight_pct": w}
                 for sym, w in ETF_FALLBACK_HOLDINGS[ticker]
-            ]
+            ]))
             etf["holdings_fallback"] = True
             etf["holdings_source"] = "內建快照（etfinfo.tw）"
             etf["holdings_as_of"] = ETF_FALLBACK_AS_OF.get(ticker)
@@ -864,8 +913,8 @@ def fetch_etf(row, bars=None):
 
 
 def apply_etf_valuation(etfs, stock_markets):
-    """Constituent-weighted implied upside for equity ETFs: live top-
-    holding weights x radar fair-value upside of matched constituents.
+    """Constituent-weighted implied upside for equity ETFs: full
+    constituent weights x radar fair-value upside of matched names.
     Bond/commodity ETFs get no fair value (NAV premium is the signal)."""
     upside_by_ticker = {}
     for rows in stock_markets.values():
@@ -880,12 +929,17 @@ def apply_etf_valuation(etfs, stock_markets):
         matched_weight = 0.0
         weighted = 0.0
         matched = 0
-        for holding in etf.get("top_holdings") or []:
-            upside = upside_by_ticker.get(holding["ticker"].upper())
+        # constituent_weights holds every mapped constituent (compact
+        # pairs); top_holdings is only the top-20 display list.
+        pairs = etf.get("constituent_weights") or [
+            [h["ticker"], h["weight_pct"]]
+            for h in etf.get("top_holdings") or []]
+        for symbol, weight in pairs:
+            upside = upside_by_ticker.get(str(symbol).upper())
             if upside is None:
                 continue
-            matched_weight += holding["weight_pct"]
-            weighted += holding["weight_pct"] * upside
+            matched_weight += weight
+            weighted += weight * upside
             matched += 1
         etf["constituent_coverage_pct"] = round(matched_weight, 1) if matched else None
         if matched and matched_weight >= 20 and etf.get("price"):
@@ -1159,7 +1213,7 @@ def main():
         "runtime_sec": round(time.time() - started, 1),
     }
     payload = {
-        "schema_version": 8,
+        "schema_version": 9,
         "accuracy": accuracy,
         "refresh_stats": refresh_stats,
         # Persisted cache: workflow already commits/deploys latest.json.

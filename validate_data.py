@@ -54,9 +54,18 @@ for market in ("TW", "US"):
 
 for row in markets.get("ETF", []):
     for field in ("code", "asset_class", "nav", "premium_pct",
-                  "dividend_yield_pct", "expense_ratio_pct", "top_holdings"):
+                  "dividend_yield_pct", "expense_ratio_pct", "top_holdings",
+                  "constituent_weights", "holdings_count"):
         if field not in row:
             raise SystemExit(f"ERROR: ETF {row.get('ticker')} missing field {field}")
+    if not isinstance(row["constituent_weights"], list) or any(
+            not isinstance(pair, list) or len(pair) != 2
+            or not isinstance(pair[0], str)
+            or not isinstance(pair[1], (int, float))
+            for pair in row["constituent_weights"]):
+        raise SystemExit(f"ERROR: ETF {row['ticker']} constituent_weights malformed")
+    if len(row["top_holdings"] or []) > 20:
+        raise SystemExit(f"ERROR: ETF {row['ticker']} top_holdings exceeds display cap 20")
     if row["asset_class"] in ("債券", "商品（黃金）") and row.get("fair_value") is not None:
         raise SystemExit(f"ERROR: bond/commodity ETF {row['ticker']} must not carry a fair value")
 
