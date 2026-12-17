@@ -1050,13 +1050,19 @@ def value_hidden_pool(etfs, peers):
             apply_valuation(stock, peer_for(stock, peers))
         upside = stock.get("upside_pct")
         if upside is not None and price:
+            def _scen(key):
+                v = stock.get(key)
+                return round((v / price - 1) * 100, 2) if v else None
+            scen = {"upside_pct": round(upside, 2),
+                    "bear_upside_pct": _scen("bear_value"),
+                    "bull_upside_pct": _scen("bull_value")}
             CACHE[ticker + "#pool"] = {
                 "kind": "pool", "fetched_at": TODAY.isoformat(),
                 "next_refresh": (TODAY + timedelta(days=1)).isoformat(),
                 "fields": {"price": price, "price_as_of": price_as_of,
                            "fair_value": stock.get("fair_value"),
-                           "upside_pct": round(upside, 2)}}
-            upside_by_ticker[ticker] = upside
+                           **scen}}
+            upside_by_ticker[ticker] = scen
             valued += 1
         else:
             # Reuse last pool result for up to 7 days (rate-limit /
@@ -1069,7 +1075,9 @@ def value_hidden_pool(etfs, peers):
             except ValueError:
                 age = 999
             if fields.get("upside_pct") is not None and age <= 7:
-                upside_by_ticker[ticker] = fields["upside_pct"]
+                upside_by_ticker[ticker] = {
+                    k: fields.get(k) for k in
+                    ("upside_pct", "bear_upside_pct", "bull_upside_pct")}
                 valued += 1
                 print(f"pool {ticker}: reuse cached upside (age {age}d)")
             else:
@@ -1091,8 +1099,14 @@ def apply_etf_valuation(etfs, stock_markets, hidden_upside=None):
     upside_by_ticker = {}
     for rows in stock_markets.values():
         for stock in rows:
-            if stock.get("upside_pct") is not None:
-                upside_by_ticker[stock["ticker"].upper()] = stock["upside_pct"]
+            if stock.get("upside_pct") is not None and stock.get("price"):
+                def _scen(key, s=stock):
+                    v = s.get(key)
+                    return (v / s["price"] - 1) * 100 if v else None
+                upside_by_ticker[stock["ticker"].upper()] = {
+                    "upside_pct": stock["upside_pct"],
+                    "bear_upside_pct": _scen("bear_value"),
+                    "bull_upside_pct": _scen("bull_value")}
     radar_tickers = set(upside_by_ticker)
     for ticker, upside in (hidden_upside or {}).items():
         upside_by_ticker.setdefault(ticker.upper(), upside)
@@ -1103,6 +1117,8 @@ def apply_etf_valuation(etfs, stock_markets, hidden_upside=None):
             continue
         matched_weight = 0.0
         weighted = 0.0
+        bear_weight = bear_weighted = 0.0
+        bull_weight = bull_weighted = 0.0
         matched = 0
         matched_hidden = 0
         # constituent_weights holds every mapped constituent (compact
@@ -1111,11 +1127,22 @@ def apply_etf_valuation(etfs, stock_markets, hidden_upside=None):
             [h["ticker"], h["weight_pct"]]
             for h in etf.get("top_holdings") or []]
         for symbol, weight in pairs:
-            upside = upside_by_ticker.get(str(symbol).upper())
+            entry = upside_by_ticker.get(str(symbol).upper())
+            if entry is None:
+                continue
+            if not isinstance(entry, dict):  # legacy float upside
+                entry = {"upside_pct": entry}
+            upside = entry.get("upside_pct")
             if upside is None:
                 continue
             matched_weight += weight
             weighted += weight * upside
+            if entry.get("bear_upside_pct") is not None:
+                bear_weight += weight
+                bear_weighted += weight * entry["bear_upside_pct"]
+            if entry.get("bull_upside_pct") is not None:
+                bull_weight += weight
+                bull_weighted += weight * entry["bull_upside_pct"]
             matched += 1
             if str(symbol).upper() not in radar_tickers:
                 matched_hidden += 1
@@ -1125,6 +1152,14 @@ def apply_etf_valuation(etfs, stock_markets, hidden_upside=None):
             etf["constituent_upside_pct"] = round(implied, 2)
             etf["upside_pct"] = round(implied, 2)
             etf["fair_value"] = round(etf["price"] * (1 + implied / 100), 4)
+            # Scenario range: same weights x constituents' bear/bull
+            # upside, renormalised over scenario-matched weight.
+            etf["bear_value"] = (round(etf["price"] * (1 + bear_weighted / bear_weight / 100), 4)
+                                 if bear_weight >= 20 else None)
+            etf["bull_value"] = (round(etf["price"] * (1 + bull_weighted / bull_weight / 100), 4)
+                                 if bull_weight >= 20 else None)
+            if etf["bear_value"] and etf["bull_value"] and etf["bear_value"] > etf["bull_value"]:
+                etf["bear_value"], etf["bull_value"] = etf["bull_value"], etf["bear_value"]
             etf["methods_used"] = 1
             etf["confidence"] = 75 if matched_weight >= 50 else 60 if matched_weight >= 35 else 45
             if etf.get("holdings_fallback"):

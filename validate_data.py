@@ -13,7 +13,7 @@ with path.open(encoding="utf-8") as handle:
 if not isinstance(data, dict) or not isinstance(data.get("markets"), dict):
     raise SystemExit("ERROR: invalid top-level JSON structure")
 markets = data["markets"]
-expected = {"TW": 50, "US": 100, "ETF": 36}
+expected = {"TW": 50, "US": 100, "ETF": 38}
 for market, count in expected.items():
     rows = markets.get(market)
     if not isinstance(rows, list) or len(rows) != count:
@@ -111,4 +111,4 @@ for row in markets.get("ETF", []):
     if cov is not None and total is not None and cov > total + 0.5:
         raise SystemExit(f"ERROR: ETF {row['ticker']} coverage exceeds holdings weight")
 
-print("DATA VALIDATION PASSED: TW 50 + US 100 stocks + 36 ETFs")
+print("DATA VALIDATION PASSED: TW 50 + US 100 stocks + 38 ETFs")

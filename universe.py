@@ -105,7 +105,7 @@ def get_universe():
         ],
     }
 
-# ETF 追蹤池：台股 ETF 20 檔（含 Wu 持股）+ 美股 ETF 16 檔。
+# ETF 追蹤池：台股 ETF 20 檔（含 Wu 持股）+ 美股 ETF 18 檔。
 # ticker 為 Yahoo Finance 代號（上櫃 ETF 為 .TWO）；code 為顯示代號。
 # asset_class 決定估值方式：股票型用成分股加權估值，債券／商品型看 NAV 折溢價。
 ETF_TW = [
@@ -142,6 +142,8 @@ ETF_US = [
     ("XLF", "XLF", "金融類股", "美股類股"),
     ("XLE", "XLE", "能源類股", "美股類股"),
     ("XLV", "XLV", "醫療保健類股", "美股類股"),
+    ("XLU", "XLU", "公用事業類股", "美股類股"),
+    ("XLP", "XLP", "民生消費類股", "美股類股"),
     ("SOXX", "SOXX", "iShares 半導體", "半導體"),
     ("SMH", "SMH", "VanEck 半導體", "半導體"),
     ("BNDW", "BNDW", "Vanguard 全球債券", "債券"),
