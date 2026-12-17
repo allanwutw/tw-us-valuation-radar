@@ -89,4 +89,26 @@ if priced / total < 0.90:
 if with_tech / total < 0.85:
     raise SystemExit(f"ERROR: tech coverage {with_tech}/{total} below 85%")
 
+# Hidden constituent pool: internal valuation only, must not leak into
+# the listed universe, and must respect its cap.
+hidden = data.get("hidden_pool") or {}
+if hidden:
+    tickers = hidden.get("tickers") or []
+    listed = {row["ticker"] for rows in markets.values() for row in rows}
+    if len(tickers) > (hidden.get("cap") or 0):
+        raise SystemExit("ERROR: hidden pool exceeds cap")
+    if len(set(tickers)) != len(tickers):
+        raise SystemExit("ERROR: hidden pool duplicate tickers")
+    overlap = listed.intersection(tickers)
+    if overlap:
+        raise SystemExit(f"ERROR: hidden pool overlaps listed universe {overlap}")
+    if not (0 <= (hidden.get("valued") or 0) <= len(tickers)):
+        raise SystemExit("ERROR: hidden pool valued count invalid")
+    print(f"hidden pool: selected {len(tickers)}, valued {hidden.get('valued')}")
+for row in markets.get("ETF", []):
+    cov = row.get("constituent_coverage_pct")
+    total = row.get("holdings_total_weight_pct")
+    if cov is not None and total is not None and cov > total + 0.5:
+        raise SystemExit(f"ERROR: ETF {row['ticker']} coverage exceeds holdings weight")
+
 print("DATA VALIDATION PASSED: TW 50 + US 100 stocks + 36 ETFs")

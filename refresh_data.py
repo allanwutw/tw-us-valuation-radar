@@ -62,17 +62,43 @@ STOCK_FUND_FIELDS = (
 )
 ETF_FUNDS_FIELDS = ("expense_ratio_pct", "top_holdings", "constituent_weights",
                     "holdings_count", "holdings_total_weight_pct",
-                    "holdings_fallback", "holdings_source", "holdings_as_of")
+                    "holdings_fallback", "holdings_source", "holdings_as_of",
+                    "holdings_pool_version")
 # MoneyDJ basic0007b lists every holding (0050: 51 rows incl. the 50
 # constituents; SPYM ~502; VTI >1,100). Parse all rows from the same
 # single page request, but persist compactly: top-20 with names for
-# display plus [ticker, weight] pairs only for constituents in the
-# radar universe (the only ones valuation can use), so latest.json
-# does not balloon with thousands of unusable names.
+# display plus [ticker, weight] pairs for every TW/US-mappable
+# constituent. Constituents outside the 150-stock radar universe feed
+# a hidden valuation pool (below): valued internally only, never
+# listed in the UI universe or accuracy history, purely to raise ETF
+# constituent-weighted coverage.
 MONEYDJ_MAX_HOLDINGS = 2000
 ETF_DISPLAY_HOLDINGS = 20
+HOLDINGS_POOL_VERSION = 2
+# Hidden pool: per equity ETF, its top-20 non-radar constituents are
+# candidates; candidates are ranked by aggregate weight across ETFs
+# and capped globally. Measured 2026-12-17: union of candidates is
+# 241 tickers; cap 150 captures most of the coverage gain (e.g. XLE
+# +49.6pp of +50.4pp possible, 0056 +19.9 of +22.0) while bounding
+# steady-state fundamentals refresh to ~150/7 ≈ 21 info calls/day.
+HIDDEN_POOL_CAP = 150
+HIDDEN_PER_ETF = 20
+HIDDEN_FUND_TTL_DAYS = 7
 RADAR_TICKERS = {row["ticker"].upper()
                  for rows in get_universe().values() for row in rows}
+
+
+def normalize_constituent(symbol):
+    """MoneyDJ symbol -> Yahoo ticker, or None if not TW/US mappable.
+    TW listings keep .TW/.TWO; US share classes arrive as BRK.B and
+    become BRK-B; other markets (.KS/.HK/.JP futures .TF etc.) are
+    skipped rather than valued with a wrong-market listing."""
+    symbol = str(symbol or "").upper().strip()
+    if re.fullmatch(r"\d{4,6}[A-Z]?\.(TW|TWO)", symbol):
+        return symbol
+    if re.fullmatch(r"[A-Z]{1,5}([.-][A-Z]{1,2})?", symbol):
+        return symbol.replace(".", "-")
+    return None
 
 
 def number_or_none(value):
@@ -453,10 +479,14 @@ def monthly_closes_for(tickers):
 
 
 def attach_hist_multiples(markets):
+    stocks = [row for rows in markets.values() for row in rows]
+    attach_hist_multiples_to(stocks)
+
+
+def attach_hist_multiples_to(stocks):
     """Fill hist_pe/pb_median from 90-day staggered cache (persisted in
     latest.json fundamentals_cache under '<ticker>#hist'); fetch only due
-    tickers. First deploy seeds all 150 once, then ~2/day."""
-    stocks = [row for rows in markets.values() for row in rows]
+    tickers. First deploy seeds the set once, then ~len/90 per day."""
     due = []
     for stock in stocks:
         entry = CACHE.get(stock["ticker"] + "#hist")
@@ -486,7 +516,8 @@ def attach_hist_multiples(markets):
             print(f"hist multiples failed {ticker}: {str(exc)[:100]}")
 
 
-def fetch_one(row, market, bars=None, defer_valuation=False):
+def fetch_one(row, market, bars=None, defer_valuation=False,
+              fund_ttl=FUNDAMENTALS_TTL_DAYS):
     ticker = row["ticker"]
     curated_name = row.get("display_name") or row.get("name") or ticker
     stock = {
@@ -557,7 +588,7 @@ def fetch_one(row, market, bars=None, defer_valuation=False):
             try:
                 info = fetch_info(ticker)
                 fields = extract_stock_fields(info, ticker, market, curated_name)
-                cache_store(ticker, "stock", fields, FUNDAMENTALS_TTL_DAYS,
+                cache_store(ticker, "stock", fields, fund_ttl,
                             initial=entry is None)
                 stock["fundamentals_as_of"] = TODAY.isoformat()
             except Exception as exc:
@@ -584,7 +615,7 @@ def fetch_one(row, market, bars=None, defer_valuation=False):
             apply_valuation(stock)
         stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + (
             "EBITDA／自由現金流／營收／EBIT 採 Yahoo Finance trailing/current 欄位，非分析師 Forward 預估；DCF 僅將其作為最近可得基期，結果須視為粗略情境估值；股利採年化或近年股利欄位。"
-            f"基本面資料日期 {stock['fundamentals_as_of'] or '未提供'}（{FUNDAMENTALS_TTL_DAYS} 天快取輪替更新）。")
+            f"基本面資料日期 {stock['fundamentals_as_of'] or '未提供'}（{fund_ttl} 天快取輪替更新）。")
         stock["data_period"] = {
             "trailing_ebitda": "Yahoo Finance info.ebitda (trailing/current; not guaranteed forward)",
             "trailing_fcf": "Yahoo Finance info.freeCashflow (trailing/current; not guaranteed forward)",
@@ -604,19 +635,25 @@ def compact_holdings(holdings):
     """Split a full holdings list into display + valuation storage.
 
     Returns dict with top-20 named holdings, compact [ticker, weight]
-    pairs for every constituent in the radar universe, the full
-    constituent count and summed weight. Valuation therefore uses all
-    mapped constituents (0050 all 50, SPYM/VTI every mapped name),
-    while latest.json stays small."""
+    pairs for every TW/US-mappable constituent (radar names plus
+    hidden-pool candidates), the full constituent count and summed
+    weight. Valuation therefore uses all mapped constituents (0050
+    all 50, SPYM/VTI every mapped name), while latest.json stays
+    small (pairs only, no names beyond the top 20)."""
     ordered = sorted(holdings, key=lambda h: -h["weight_pct"])
+    pairs, seen = [], set()
+    for h in ordered:
+        symbol = normalize_constituent(h["ticker"])
+        if symbol and symbol not in seen:
+            seen.add(symbol)
+            pairs.append([symbol, h["weight_pct"]])
     return {
         "top_holdings": ordered[:ETF_DISPLAY_HOLDINGS],
-        "constituent_weights": [
-            [h["ticker"].upper(), h["weight_pct"]] for h in ordered
-            if h["ticker"].upper() in RADAR_TICKERS],
+        "constituent_weights": pairs,
         "holdings_count": len(ordered),
         "holdings_total_weight_pct": round(
             sum(h["weight_pct"] for h in ordered), 2),
+        "holdings_pool_version": HOLDINGS_POOL_VERSION,
     }
 
 
@@ -791,7 +828,9 @@ def fetch_etf(row, bars=None):
                 not str(entry.get("fields", {}).get("holdings_source")
                         or "").startswith("MoneyDJ")
                 or "constituent_weights" not in entry.get("fields", {})
-                or "holdings_count" not in entry.get("fields", {})):
+                or "holdings_count" not in entry.get("fields", {})
+                or entry.get("fields", {}).get("holdings_pool_version")
+                != HOLDINGS_POOL_VERSION):
             entry = None
         if entry and entry.get("kind") == "etf_funds" and not cache_due(ticker):
             funds_fields = copy.deepcopy(entry["fields"])
@@ -806,7 +845,8 @@ def fetch_etf(row, bars=None):
                               "constituent_weights": [], "holdings_count": None,
                               "holdings_total_weight_pct": None,
                               "holdings_fallback": False,
-                              "holdings_source": None, "holdings_as_of": None}
+                              "holdings_source": None, "holdings_as_of": None,
+                              "holdings_pool_version": HOLDINGS_POOL_VERSION}
                     if equity_etf:
                         try:
                             holdings, as_of = fetch_moneydj_holdings(
@@ -912,15 +952,149 @@ def fetch_etf(row, bars=None):
     return clean_value(etf)
 
 
-def apply_etf_valuation(etfs, stock_markets):
+
+def select_hidden_pool(etfs):
+    """Hidden constituent candidates: each equity ETF's top
+    HIDDEN_PER_ETF non-radar constituents, ranked by aggregate weight
+    across ETFs, capped at HIDDEN_POOL_CAP. Returns ordered tickers."""
+    aggregate = {}
+    for etf in etfs:
+        if etf["asset_class"] in ("債券", "商品（黃金）"):
+            continue
+        hidden = [(str(sym).upper(), w)
+                  for sym, w in etf.get("constituent_weights") or []
+                  if str(sym).upper() not in RADAR_TICKERS]
+        for symbol, weight in hidden[:HIDDEN_PER_ETF]:
+            aggregate[symbol] = aggregate.get(symbol, 0.0) + weight
+    ranked = sorted(aggregate, key=lambda s: -aggregate[s])
+    return ranked[:HIDDEN_POOL_CAP]
+
+
+def download_prices(tickers):
+    """Latest close only, chunked batch download (5d window). No
+    per-ticker fallback: a missing hidden name reuses its cached
+    pool result instead of hammering Yahoo."""
+    prices = {}
+    for start in range(0, len(tickers), DOWNLOAD_CHUNK):
+        chunk = tickers[start:start + DOWNLOAD_CHUNK]
+        try:
+            frame = with_retry(
+                f"pool-download[{start}]",
+                lambda chunk=chunk: yf.download(
+                    chunk, period="5d", auto_adjust=True, group_by="ticker",
+                    threads=False, progress=False),
+                "download_calls")
+        except Exception as exc:
+            print(f"pool batch download failed chunk {start}: {str(exc)[:100]}")
+            continue
+        if frame is None or getattr(frame, "empty", True):
+            continue
+        for ticker in chunk:
+            try:
+                sub = frame[ticker] if len(chunk) > 1 else frame
+                bars = bars_from_frame(sub)
+                if bars:
+                    prices[ticker] = (bars[-1]["close"], str(bars[-1]["date"]))
+            except Exception:
+                pass
+    return prices
+
+
+def value_hidden_pool(etfs, peers):
+    """Value hidden constituents internally (same engine, eligibility
+    matrix, median aggregation and suppression as radar stocks; peer
+    multiples from the radar universe). Results are NOT added to
+    markets/UI/history -- only upside feeds ETF weighted valuation.
+    Fundamentals use the shared cache (7-day TTL, staggered); prices
+    refresh daily via batch download; own-history multiples use the
+    same 90-day staggered cache as radar stocks (without them many
+    hidden names fall below the 3-model minimum). MoneyDJ labels OTC
+    constituents .TW, so a missing .TW price retries as .TWO.
+    Returns (upside_by_ticker, summary)."""
+    selected = select_hidden_pool(etfs)
+    prices = download_prices(selected)
+    # OTC fallback: .TW with no price may trade as .TWO on Yahoo.
+    alt_of = {}
+    missing_tw = [t for t in selected
+                  if t.endswith(".TW") and t not in prices]
+    if missing_tw:
+        alt_prices = download_prices(
+            [t[:-3] + ".TWO" for t in missing_tw])
+        for ticker in missing_tw:
+            alt = ticker[:-3] + ".TWO"
+            if alt in alt_prices:
+                alt_of[ticker] = alt
+                prices[ticker] = alt_prices[alt]
+    stocks = {}
+    for ticker in selected:
+        fetch_ticker = alt_of.get(ticker, ticker)
+        market = "TW" if fetch_ticker.endswith((".TW", ".TWO")) else "US"
+        row = {"ticker": fetch_ticker, "market": market,
+               "display_name": fetch_ticker}
+        stocks[ticker] = fetch_one(row, market, bars=None,
+                                   defer_valuation=True,
+                                   fund_ttl=HIDDEN_FUND_TTL_DAYS)
+    attach_hist_multiples_to(list(stocks.values()))
+    upside_by_ticker = {}
+    valued = 0
+    for ticker in selected:
+        stock = stocks[ticker]
+        price, price_as_of = prices.get(ticker, (None, None))
+        if price:
+            stock["price"] = price
+            stock["price_as_of"] = price_as_of
+            stock["data_as_of"] = price_as_of
+            if stock.get("diluted_shares"):
+                stock["market_cap"] = price * stock["diluted_shares"]
+            apply_valuation(stock, peer_for(stock, peers))
+        upside = stock.get("upside_pct")
+        if upside is not None and price:
+            CACHE[ticker + "#pool"] = {
+                "kind": "pool", "fetched_at": TODAY.isoformat(),
+                "next_refresh": (TODAY + timedelta(days=1)).isoformat(),
+                "fields": {"price": price, "price_as_of": price_as_of,
+                           "fair_value": stock.get("fair_value"),
+                           "upside_pct": round(upside, 2)}}
+            upside_by_ticker[ticker] = upside
+            valued += 1
+        else:
+            # Reuse last pool result for up to 7 days (rate-limit /
+            # transient failure must not drop ETF coverage overnight).
+            entry = CACHE.get(ticker + "#pool") or {}
+            fields = entry.get("fields") or {}
+            try:
+                age = (TODAY - date.fromisoformat(
+                    entry.get("fetched_at") or "")).days
+            except ValueError:
+                age = 999
+            if fields.get("upside_pct") is not None and age <= 7:
+                upside_by_ticker[ticker] = fields["upside_pct"]
+                valued += 1
+                print(f"pool {ticker}: reuse cached upside (age {age}d)")
+            else:
+                print(f"pool {ticker}: no valuation "
+                      f"(price={price}, status={stock.get('valuation_status')})")
+    summary = {"cap": HIDDEN_POOL_CAP, "per_etf_top": HIDDEN_PER_ETF,
+               "selected": len(selected), "valued": valued,
+               "tickers": selected,
+               "cache_tickers": selected + sorted(alt_of.values())}
+    print(f"hidden pool: selected {len(selected)}, valued {valued}")
+    return upside_by_ticker, summary
+
+
+def apply_etf_valuation(etfs, stock_markets, hidden_upside=None):
     """Constituent-weighted implied upside for equity ETFs: full
-    constituent weights x radar fair-value upside of matched names.
-    Bond/commodity ETFs get no fair value (NAV premium is the signal)."""
+    constituent weights x fair-value upside of matched names (radar
+    universe plus hidden pool). Bond/commodity ETFs get no fair
+    value (NAV premium is the signal)."""
     upside_by_ticker = {}
     for rows in stock_markets.values():
         for stock in rows:
             if stock.get("upside_pct") is not None:
                 upside_by_ticker[stock["ticker"].upper()] = stock["upside_pct"]
+    radar_tickers = set(upside_by_ticker)
+    for ticker, upside in (hidden_upside or {}).items():
+        upside_by_ticker.setdefault(ticker.upper(), upside)
     for etf in etfs:
         if etf["asset_class"] in ("債券", "商品（黃金）"):
             etf["valuation_status"] = "ETF（債券／商品）：以 NAV 折溢價與殖利率評估，不給成分股估值"
@@ -929,6 +1103,7 @@ def apply_etf_valuation(etfs, stock_markets):
         matched_weight = 0.0
         weighted = 0.0
         matched = 0
+        matched_hidden = 0
         # constituent_weights holds every mapped constituent (compact
         # pairs); top_holdings is only the top-20 display list.
         pairs = etf.get("constituent_weights") or [
@@ -941,6 +1116,8 @@ def apply_etf_valuation(etfs, stock_markets):
             matched_weight += weight
             weighted += weight * upside
             matched += 1
+            if str(symbol).upper() not in radar_tickers:
+                matched_hidden += 1
         etf["constituent_coverage_pct"] = round(matched_weight, 1) if matched else None
         if matched and matched_weight >= 20 and etf.get("price"):
             implied = weighted / matched_weight
@@ -960,7 +1137,8 @@ def apply_etf_valuation(etfs, stock_markets):
                     pass
                 etf["confidence"] = min(etf["confidence"], cap)
             etf["valuation_status"] = (
-                f"ETF 成分股加權估值（{matched} 檔成分股在雷達內，"
+                f"ETF 成分股加權估值（{matched} 檔成分股有估值"
+                f"（雷達內 {matched - matched_hidden}＋隱藏池 {matched_hidden}），"
                 f"權重覆蓋 {matched_weight:.1f}%）")
         else:
             etf["valuation_status"] = "ETF：成分股覆蓋不足，以 NAV 折溢價評估"
@@ -1197,7 +1375,8 @@ def main():
 
     etfs = [fetch_etf(row, bars=bars_by_ticker.get(row["ticker"]))
             for row in etf_universe]
-    apply_etf_valuation(etfs, markets)
+    hidden_upside, hidden_pool = value_hidden_pool(etfs, peers)
+    apply_etf_valuation(etfs, markets, hidden_upside)
     for etf in etfs:
         print(f"ETF {etf['ticker']}: {etf['valuation_status']}")
     markets["ETF"] = etfs
@@ -1210,22 +1389,32 @@ def main():
         "priced": sum(1 for r in all_rows if r.get("price") is not None),
         "with_tech": sum(1 for r in all_rows if r.get("tech")),
         "stale": sum(1 for r in all_rows if r.get("stale")),
+        "hidden_pool_selected": hidden_pool["selected"],
+        "hidden_pool_valued": hidden_pool["valued"],
         "runtime_sec": round(time.time() - started, 1),
     }
     payload = {
-        "schema_version": 9,
+        "schema_version": 10,
         "accuracy": accuracy,
         "refresh_stats": refresh_stats,
         # Persisted cache: workflow already commits/deploys latest.json.
         "fundamentals_cache": {t: CACHE[t] for t in
                                all_tickers + [t + "#hist" for t in all_tickers]
+                               + hidden_pool["cache_tickers"]
+                               + [t + "#hist"
+                                  for t in hidden_pool["cache_tickers"]]
+                               + [t + "#pool" for t in hidden_pool["tickers"]]
                                if t in CACHE},
+        # Hidden constituent pool: valued internally for ETF coverage
+        # only; not part of markets/UI/history universe.
+        "hidden_pool": hidden_pool,
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "warning": (
             "股票池為候選觀察清單，非每日即時市值排名；行情可能延遲或缺漏。"
             "估值為模型推算；trailing_* 為近四季/目前回報值，非 Forward 預估。legacy forward_ebitda/forward_fcf 欄位僅為相容別名，請勿解讀為預估值；需自行核對，不構成投資建議。"
             "技術分析（tech）以近一年還原日 K 計算（MA/MACD/KD/支撐壓力），僅供參考。"
             "ETF（markets.ETF）股票型以成分股權重×成分股估值漲跌空間計算加權估值，債券／商品型僅看 NAV 折溢價（Yahoo navPrice 可能落後一日）。"
+            f"不在台股50／美股100名單內的 ETF 成分股另以隱藏池內部估值（每檔 ETF 取前 {HIDDEN_PER_ETF} 大非名單成分、總上限 {HIDDEN_POOL_CAP} 檔，不在介面表列）提高覆蓋率。"
             "防限流：K線批次下載、基本面5天快取輪替（fundamentals_as_of）、ETF費用率/成分股7天快取、自身歷史倍數90天快取；抓取失敗沿用舊值並標記 stale 與 data_as_of。"
             "分析師目標價（analyst_target）僅供參考顯示，不進估值聚合；折現率以 Beta CAPM 計算並夾範圍（台股9-12%、美股8-11%）。"
         ),
