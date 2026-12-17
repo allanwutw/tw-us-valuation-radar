@@ -19,13 +19,16 @@ import json
 import math
 import os
 import random
+import re
 import time
+import urllib.request
 from datetime import datetime, timezone, date, timedelta
 from pathlib import Path
 
 import yfinance as yf
 
-from universe import get_universe, get_etf_universe, ETF_FALLBACK_HOLDINGS
+from universe import (get_universe, get_etf_universe, ETF_FALLBACK_HOLDINGS,
+                    ETF_FALLBACK_AS_OF)
 from valuation_engine import run_valuation, assumptions_for, classify_company_type
 from technicals import compute_technicals
 
@@ -57,7 +60,8 @@ STOCK_FUND_FIELDS = (
     "beta", "analyst_target", "analyst_count",
     "universe_verified", "verification_detail",
 )
-ETF_FUNDS_FIELDS = ("expense_ratio_pct", "top_holdings", "holdings_fallback")
+ETF_FUNDS_FIELDS = ("expense_ratio_pct", "top_holdings", "holdings_fallback",
+                    "holdings_source", "holdings_as_of")
 
 
 def number_or_none(value):
@@ -585,6 +589,36 @@ def fetch_one(row, market, bars=None, defer_valuation=False):
     return clean_value(stock)
 
 
+def fetch_009815_holdings():
+    """009815 (UOB AM Taiwan): Yahoo has no funds_data. Fetch full
+    holdings from etfinfo.tw (issuer-disclosed snapshot, top-10 cross-
+    checked vs pocket.tw). Returns (holdings, as_of) or raises."""
+    url = "https://www.etfinfo.tw/etf/009815/holdings"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        html = resp.read().decode("utf-8", "ignore")
+    as_of = None
+    m = re.search(r"快照\s*(20\d\d-\d\d-\d\d)", html)
+    if m:
+        as_of = m.group(1)
+    holdings, seen = [], set()
+    for row in re.findall(r'<tr class="holding-row".*?</tr>', html, re.S):
+        code = re.search(r'<!--\[?-->([A-Z]{1,5})<!--', row)
+        weight = re.search(r'(\d{1,2}\.\d{2})%', row)
+        if not code or not weight or code.group(1) in seen:
+            continue  # skips futures/cash/margin rows
+        seen.add(code.group(1))
+        holdings.append({"ticker": code.group(1), "name": code.group(1),
+                         "weight_pct": float(weight.group(1))})
+    total = sum(h["weight_pct"] for h in holdings)
+    tickers = {h["ticker"] for h in holdings}
+    if len(holdings) < 20 or not (85 <= total <= 102) or \
+            not {"AAPL", "MSFT", "NVDA"} <= tickers:
+        raise ValueError(f"009815 holdings parse invalid: n={len(holdings)} total={total:.1f}")
+    holdings.sort(key=lambda h: -h["weight_pct"])
+    return holdings, as_of or TODAY.isoformat()
+
+
 def fetch_etf(row, bars=None):
     """ETF row: NAV premium/discount, yield, expense ratio, AUM, tech,
     plus top holdings for constituent-weighted valuation. No stock
@@ -609,6 +643,8 @@ def fetch_etf(row, bars=None):
         "aum": None,
         "category": None,
         "top_holdings": [],
+        "holdings_source": None,
+        "holdings_as_of": None,
         "constituent_coverage_pct": None,
         "constituent_upside_pct": None,
         "fair_value": None,
@@ -663,6 +699,10 @@ def fetch_etf(row, bars=None):
         # Expense ratio + top holdings: 7-day staggered cache.
         entry = CACHE.get(ticker)
         funds_fields = None
+        # 009815 cache predating holdings_source holds old fallback weights.
+        if ticker == "009815.TWO" and entry and \
+                not entry.get("fields", {}).get("holdings_source"):
+            entry = None
         if entry and entry.get("kind") == "etf_funds" and not cache_due(ticker):
             funds_fields = copy.deepcopy(entry["fields"])
             etf["fundamentals_as_of"] = entry.get("fetched_at")
@@ -673,7 +713,14 @@ def fetch_etf(row, bars=None):
                     instrument = yf.Ticker(ticker)
                     funds = instrument.funds_data
                     result = {"expense_ratio_pct": None, "top_holdings": [],
-                              "holdings_fallback": False}
+                              "holdings_fallback": False,
+                              "holdings_source": None, "holdings_as_of": None}
+                    if ticker == "009815.TWO":
+                        holdings, as_of = fetch_009815_holdings()
+                        result["top_holdings"] = holdings
+                        result["holdings_source"] = "etfinfo.tw（投信揭露）"
+                        result["holdings_as_of"] = as_of
+                        return result
                     ops = funds.fund_operations
                     if ops is not None and "Annual Report Expense Ratio" in ops.index:
                         ratio = number_or_none(
@@ -715,14 +762,18 @@ def fetch_etf(row, bars=None):
             etf["top_holdings"] = funds_fields.get("top_holdings") or []
             if funds_fields.get("holdings_fallback"):
                 etf["holdings_fallback"] = True
+            etf["holdings_source"] = funds_fields.get("holdings_source")
+            etf["holdings_as_of"] = funds_fields.get("holdings_as_of")
         if not etf["top_holdings"] and ticker in ETF_FALLBACK_HOLDINGS:
             etf["top_holdings"] = [
                 {"ticker": sym, "name": sym, "weight_pct": w}
                 for sym, w in ETF_FALLBACK_HOLDINGS[ticker]
             ]
             etf["holdings_fallback"] = True
+            etf["holdings_source"] = "內建快照（etfinfo.tw）"
+            etf["holdings_as_of"] = ETF_FALLBACK_AS_OF.get(ticker)
             etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + (
-                "Yahoo 無此 ETF 成分股資料，權重採舊站設定備援，可能過時")
+                f"成分股自動抓取失敗，採 {etf['holdings_as_of']} 快照備援")
 
         apply_stale_fallback(etf)
         if etf["price"] and etf["nav"]:
@@ -774,7 +825,15 @@ def apply_etf_valuation(etfs, stock_markets):
             etf["methods_used"] = 1
             etf["confidence"] = 75 if matched_weight >= 50 else 60 if matched_weight >= 35 else 45
             if etf.get("holdings_fallback"):
-                etf["confidence"] = min(etf["confidence"], 45)
+                # Fresh snapshot (<=30d) caps at 60, older at 45.
+                cap = 45
+                try:
+                    age = (TODAY - date.fromisoformat(
+                        etf.get("holdings_as_of") or "")).days
+                    cap = 60 if age <= 30 else 45
+                except ValueError:
+                    pass
+                etf["confidence"] = min(etf["confidence"], cap)
             etf["valuation_status"] = (
                 f"ETF 成分股加權估值（{matched} 檔成分股在雷達內，"
                 f"權重覆蓋 {matched_weight:.1f}%）")

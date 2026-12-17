@@ -165,13 +165,21 @@ def get_etf_universe():
             })
     return rows
 
-# Yahoo 無 funds_data 時的備援成分股（目前僅 009815）。
-# 權重來自 Wu 舊站 stock-valuation-dashboard 的設定，可能過時，
-# 前端與資料 notes 會標明為備援權重，信心度上限 45。
+# Yahoo 無 funds_data 時的備援成分股（目前僅 009815，大華銀投信）。
+# refresh 會先抓 etfinfo.tw 持股明細（來源為投信公開揭露，
+# 前十大已與口袋證券交叉核對一致）；抓不到才用下方快照。
+# 快照日期 2026-12-15，全 30 檔股票（不含期貨/現金），
+# 來源 https://www.etfinfo.tw/etf/009815/holdings 。
+ETF_FALLBACK_AS_OF = {"009815.TWO": "2026-12-15"}
 ETF_FALLBACK_HOLDINGS = {
     "009815.TWO": [
-        ("AAPL", 16.55), ("NVDA", 12.66), ("MSFT", 12.04), ("GOOGL", 9.79),
-        ("AMZN", 8.30), ("TSLA", 4.87), ("META", 4.69), ("AVGO", 4.59),
-        ("MU", 2.50), ("AMD", 2.31),
+        ("AAPL", 16.77), ("MSFT", 11.14), ("NVDA", 9.87), ("GOOGL", 9.83),
+        ("AMZN", 8.80), ("META", 5.57), ("AVGO", 5.53), ("TSM", 5.13),
+        ("TSLA", 4.99), ("MU", 2.83), ("AMD", 2.29), ("ASML", 1.63),
+        ("CSCO", 1.43), ("PLTR", 1.33), ("PANW", 1.20), ("IBM", 0.84),
+        ("NFLX", 0.82), ("TXN", 0.80), ("AMAT", 0.78), ("CRWD", 0.78),
+        ("DIS", 0.76), ("INTC", 0.72), ("LRCX", 0.72), ("SAP", 0.64),
+        ("ORCL", 0.63), ("KLAC", 0.59), ("ADI", 0.53), ("QCOM", 0.53),
+        ("CRM", 0.43), ("BKNG", 0.38),
     ],
 }
