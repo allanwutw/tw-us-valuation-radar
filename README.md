@@ -143,6 +143,23 @@ ETF 不適用個股 DCF/PE 合理價，評估方式依資產類別：
 - 任意股票／ETF 可勾選「＋比較」並排比較最多 4 檔（價格、估值、折溢價、
   殖利率、費用率、趨勢、支撐壓力）。
 
+- 除息／財報日曆（📅 日曆分頁）：每檔 `calendar` 欄位（除息日、配息
+  發放日、每單位配息、財報日）來自 Yahoo Finance info，7 天快取輪替
+  （搭既有 info 抓取，首次部署一週內逐步補齊，不爆發請求）；顯示未來
+  14 天事件，可用「★ 只看我的追蹤」篩選。台股 ETF Yahoo 多未提供
+  除息日，空缺顯示未提供、以發行商公告為準，不推估。
+- 持股透視（🔍 分頁）：勾選 ETF（★ 追蹤預設勾選）並自訂相對權重，
+  以 MoneyDJ 全部成分股計算 ETF 間重疊度（共同成分權重取小加總）、
+  合併產業曝險與前 20 大成分股曝險。選擇與權重僅存瀏覽器
+  localStorage，不上傳、不寫入公開 repo。
+- PWA：`manifest.webmanifest`＋`sw.js`（stale-while-revalidate 快取
+  shell 與 `data/latest.json`）＋192/512 圖示，Android Chrome 可安裝
+  到主畫面、全螢幕開啟。相對路徑設計，GitHub Pages 子路徑可用；
+  部署需 workflow 將 manifest/sw.js/icon-*.png 複製到 site/（見下）。
+- 晨報串接：每日晨報與週日週整理會讀本 repo `data/latest.json`
+  的估值／技術訊號（低估＋轉強、跌破支撐、黃金交叉、ETF 折溢價
+  極端、趨勢變化）與 calendar 事件，寫入操作方向。
+
 ## 注意
 
 - 股票池為候選觀察清單，非每日即時市值排名。

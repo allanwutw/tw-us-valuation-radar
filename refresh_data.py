@@ -41,13 +41,14 @@ HISTORY = DATA_DIR / "history.json"
 FUNDAMENTALS_TTL_DAYS = 5
 ETF_FUNDS_TTL_DAYS = 7
 HIST_TTL_DAYS = 90  # own-history multiples: annual data, refresh rarely
+CAL_TTL_DAYS = 7  # ex-dividend / earnings calendar rotation
 DOWNLOAD_CHUNK = 50
 RETRY_ATTEMPTS = 3
 RETRY_BASE_SEC = float(os.environ.get("REFRESH_RETRY_BASE_SEC", "2"))
 TODAY = date.today()
 
 STATS = {"download_calls": 0, "history_fallback_calls": 0, "info_calls": 0,
-         "funds_calls": 0, "moneydj_calls": 0, "financials_calls": 0, "retries": 0, "cache_hits": 0, "cache_refreshes": 0}
+         "funds_calls": 0, "moneydj_calls": 0, "financials_calls": 0, "calendar_calls": 0, "retries": 0, "cache_hits": 0, "cache_refreshes": 0}
 PREVIOUS = {}   # ticker -> previous run's row (stale fallback source)
 CACHE = {}      # ticker -> fundamentals_cache entry persisted in latest.json
 
@@ -336,6 +337,70 @@ def fetch_info(ticker):
     return with_retry(f"info {ticker}", _get, "info_calls", attempts=2)
 
 
+def _ts_to_date(value):
+    """Yahoo epoch seconds -> ISO date (UTC), or None."""
+    n = number_or_none(value)
+    if n is None or n <= 0:
+        return None
+    if n > 1e12:
+        n /= 1000
+    try:
+        return datetime.fromtimestamp(n, tz=timezone.utc).date().isoformat()
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def extract_calendar(info):
+    """Ex-dividend / payment / earnings dates from a get_info dict.
+    Yahoo leaves these empty for most TW ETFs; empty stays empty
+    (labelled 未提供 in the UI) rather than being fabricated."""
+    return {
+        "ex_dividend_date": _ts_to_date(info.get("exDividendDate")),
+        "dividend_pay_date": _ts_to_date(info.get("dividendDate")),
+        "distribution_per_unit": number_or_none(
+            info.get("lastDividendValue")),
+        "earnings_date": _ts_to_date(
+            info.get("earningsTimestampStart")
+            or info.get("earningsTimestamp")),
+        "source": "Yahoo Finance info",
+        "as_of": TODAY.isoformat(),
+    }
+
+
+def attach_calendar(row, info=None):
+    """Attach row['calendar'] with 7-day staggered cache rotation.
+    Free when this run already fetched info; otherwise only the
+    ~1/7 slice whose stagger day is today refetches, so first deploy
+    fills coverage over a week instead of bursting 188 info calls."""
+    ticker = row["ticker"]
+    key = ticker + "#cal"
+    if info:
+        cal = extract_calendar(info)
+        cache_store(key, "calendar", cal, CAL_TTL_DAYS,
+                    initial=key not in CACHE)
+        row["calendar"] = cal
+        return
+    entry = CACHE.get(key)
+    if entry and not cache_due(key):
+        row["calendar"] = copy.deepcopy(entry["fields"])
+        return
+    due_today = _stagger_days(ticker, CAL_TTL_DAYS) ==         TODAY.toordinal() % CAL_TTL_DAYS
+    if entry and not due_today:
+        row["calendar"] = copy.deepcopy(entry["fields"])
+        return
+    if not entry and not due_today:
+        row["calendar"] = None
+        return
+    try:
+        cal = extract_calendar(fetch_info(ticker))
+        STATS["calendar_calls"] += 1
+        cache_store(key, "calendar", cal, CAL_TTL_DAYS,
+                    initial=entry is None)
+        row["calendar"] = cal
+    except Exception:
+        row["calendar"] = copy.deepcopy(entry["fields"]) if entry else None
+
+
 def extract_stock_fields(info, ticker, market, curated_name):
     """Fundamental fields from a get_info dict (the cacheable subset)."""
     fields = {}
@@ -518,7 +583,7 @@ def attach_hist_multiples_to(stocks):
 
 
 def fetch_one(row, market, bars=None, defer_valuation=False,
-              fund_ttl=FUNDAMENTALS_TTL_DAYS):
+              fund_ttl=FUNDAMENTALS_TTL_DAYS, calendar=True):
     ticker = row["ticker"]
     curated_name = row.get("display_name") or row.get("name") or ticker
     stock = {
@@ -572,6 +637,7 @@ def fetch_one(row, market, bars=None, defer_valuation=False,
         "source": "Yahoo Finance via yfinance",
         "notes": "",
         "tech": None,
+        "calendar": None,
     }
     try:
         # Price/tech every run from the batch download.
@@ -581,6 +647,7 @@ def fetch_one(row, market, bars=None, defer_valuation=False,
         # Fundamentals: cache unless due; on fetch failure keep old cache.
         entry = CACHE.get(ticker)
         fields = None
+        fetched_info = None
         if entry and not cache_due(ticker) and "analyst_target" in entry["fields"]:
             fields = copy.deepcopy(entry["fields"])
             stock["fundamentals_as_of"] = entry.get("fetched_at")
@@ -588,6 +655,7 @@ def fetch_one(row, market, bars=None, defer_valuation=False,
         else:
             try:
                 info = fetch_info(ticker)
+                fetched_info = info
                 fields = extract_stock_fields(info, ticker, market, curated_name)
                 cache_store(ticker, "stock", fields, fund_ttl,
                             initial=entry is None)
@@ -611,6 +679,8 @@ def fetch_one(row, market, bars=None, defer_valuation=False,
             if stock["price"] and stock.get("diluted_shares"):
                 stock["market_cap"] = stock["price"] * stock["diluted_shares"]
 
+        if calendar:
+            attach_calendar(stock, fetched_info)
         apply_stale_fallback(stock)
         if not defer_valuation:
             apply_valuation(stock)
@@ -783,6 +853,7 @@ def fetch_etf(row, bars=None):
         "source": "Yahoo Finance via yfinance",
         "notes": "",
         "tech": None,
+        "calendar": None,
     }
     try:
         if not apply_bars(etf, bars or []):
@@ -936,6 +1007,7 @@ def fetch_etf(row, bars=None):
             etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + (
                 f"成分股自動抓取失敗，採 {etf['holdings_as_of']} 快照備援")
 
+        attach_calendar(etf, info or None)
         apply_stale_fallback(etf)
         if etf["price"] and etf["nav"]:
             etf["premium_pct"] = round((etf["price"] / etf["nav"] - 1) * 100, 2)
@@ -1034,7 +1106,8 @@ def value_hidden_pool(etfs, peers):
                "display_name": fetch_ticker}
         stocks[ticker] = fetch_one(row, market, bars=None,
                                    defer_valuation=True,
-                                   fund_ttl=HIDDEN_FUND_TTL_DAYS)
+                                   fund_ttl=HIDDEN_FUND_TTL_DAYS,
+                                   calendar=False)  # hidden pool: no calendar
     attach_hist_multiples_to(list(stocks.values()))
     upside_by_ticker = {}
     valued = 0
@@ -1427,15 +1500,23 @@ def main():
         "stale": sum(1 for r in all_rows if r.get("stale")),
         "hidden_pool_selected": hidden_pool["selected"],
         "hidden_pool_valued": hidden_pool["valued"],
+        "with_calendar": sum(1 for r in all_rows if r.get("calendar")),
+        "calendar_events_14d": sum(
+            1 for r in all_rows for k in
+            ("ex_dividend_date", "earnings_date")
+            if (r.get("calendar") or {}).get(k)
+            and TODAY.isoformat() <= r["calendar"][k]
+            <= (TODAY + timedelta(days=14)).isoformat()),
         "runtime_sec": round(time.time() - started, 1),
     }
     payload = {
-        "schema_version": 10,
+        "schema_version": 11,
         "accuracy": accuracy,
         "refresh_stats": refresh_stats,
         # Persisted cache: workflow already commits/deploys latest.json.
         "fundamentals_cache": {t: CACHE[t] for t in
                                all_tickers + [t + "#hist" for t in all_tickers]
+                               + [t + "#cal" for t in all_tickers]
                                + hidden_pool["cache_tickers"]
                                + [t + "#hist"
                                   for t in hidden_pool["cache_tickers"]]
@@ -1453,6 +1534,7 @@ def main():
             f"不在台股50／美股100名單內的 ETF 成分股另以隱藏池內部估值（每檔 ETF 取前 {HIDDEN_PER_ETF} 大非名單成分、總上限 {HIDDEN_POOL_CAP} 檔，不在介面表列）提高覆蓋率。"
             "防限流：K線批次下載、基本面5天快取輪替（fundamentals_as_of）、ETF費用率/成分股7天快取、自身歷史倍數90天快取；抓取失敗沿用舊值並標記 stale 與 data_as_of。"
             "分析師目標價（analyst_target）僅供參考顯示，不進估值聚合；折現率以 Beta CAPM 計算並夾範圍（台股9-12%、美股8-11%）。"
+            "除息／財報日曆（calendar）來自 Yahoo Finance info，7天快取輪替；台股ETF多未提供除息日，以發行商公告為準，空缺不推估。"
         ),
         "markets": markets,
     }

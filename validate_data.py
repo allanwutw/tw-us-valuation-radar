@@ -111,4 +111,21 @@ for row in markets.get("ETF", []):
     if cov is not None and total is not None and cov > total + 0.5:
         raise SystemExit(f"ERROR: ETF {row['ticker']} coverage exceeds holdings weight")
 
+# Calendar: optional per row, but when present dates must be ISO and
+# sourced; never fabricated placeholders.
+import re as _re
+_cal = 0
+for row in all_rows:
+    cal = row.get("calendar")
+    if cal is None:
+        continue
+    _cal += 1
+    if not isinstance(cal, dict) or not cal.get("source"):
+        raise SystemExit(f"ERROR: {row['ticker']} calendar missing source")
+    for _k in ("ex_dividend_date", "dividend_pay_date", "earnings_date"):
+        _v = cal.get(_k)
+        if _v is not None and not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(_v)):
+            raise SystemExit(f"ERROR: {row['ticker']} calendar {_k} not ISO date")
+print(f"calendar coverage: {_cal}/{len(all_rows)} rows")
+
 print("DATA VALIDATION PASSED: TW 50 + US 100 stocks + 38 ETFs")
