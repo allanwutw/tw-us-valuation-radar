@@ -104,3 +104,74 @@ def get_universe():
             for ticker in US
         ],
     }
+
+# ETF 追蹤池：台股 ETF 20 檔（含 Wu 持股）+ 美股 ETF 16 檔。
+# ticker 為 Yahoo Finance 代號（上櫃 ETF 為 .TWO）；code 為顯示代號。
+# asset_class 決定估值方式：股票型用成分股加權估值，債券／商品型看 NAV 折溢價。
+ETF_TW = [
+    ("0050.TW", "0050", "元大台灣50", "台股大盤"),
+    ("009816.TW", "009816", "凱基台灣TOP50", "台股大盤"),
+    ("009802.TW", "009802", "富邦旗艦50", "台股大盤"),
+    ("00692.TW", "00692", "富邦公司治理", "台股大盤"),
+    ("0056.TW", "0056", "元大高股息", "台股高股息"),
+    ("00713.TW", "00713", "元大台灣高息低波", "台股高股息"),
+    ("00878.TW", "00878", "國泰永續高股息", "台股高股息"),
+    ("00919.TW", "00919", "群益台灣精選高息", "台股高股息"),
+    ("00888.TWO", "00888", "永豐台灣ESG", "台股高股息"),
+    ("00712.TW", "00712", "復華富時不動產", "不動產"),
+    ("00830.TW", "00830", "國泰費城半導體", "海外股票"),
+    ("00916.TW", "00916", "國泰全球品牌50", "海外股票"),
+    ("009815.TWO", "009815", "大華美國MAG7+", "海外股票"),
+    ("00679B.TWO", "00679B", "元大美債20年", "債券"),
+    ("00687B.TWO", "00687B", "國泰20年美債", "債券"),
+    ("00772B.TWO", "00772B", "中信高評級公司債", "債券"),
+    ("00773B.TWO", "00773B", "中信優先金融債", "債券"),
+    ("00933B.TWO", "00933B", "國泰10Y+金融債", "債券"),
+    ("00937B.TWO", "00937B", "群益ESG投等債20+", "債券"),
+    ("00948B.TWO", "00948B", "中信優息投資級債", "債券"),
+]
+
+ETF_US = [
+    ("SPYM", "SPYM", "SPDR S&P 500 Mini", "美股大盤"),
+    ("QQQM", "QQQM", "Invesco NASDAQ 100", "美股科技"),
+    ("VTI", "VTI", "Vanguard 全美股市", "美股大盤"),
+    ("VXUS", "VXUS", "Vanguard 美國以外全球", "全球股票"),
+    ("SCHD", "SCHD", "Schwab 美股高股息", "美股高股息"),
+    ("XLC", "XLC", "通訊服務類股", "美股類股"),
+    ("XLK", "XLK", "科技類股", "美股類股"),
+    ("XLF", "XLF", "金融類股", "美股類股"),
+    ("XLE", "XLE", "能源類股", "美股類股"),
+    ("XLV", "XLV", "醫療保健類股", "美股類股"),
+    ("SOXX", "SOXX", "iShares 半導體", "半導體"),
+    ("SMH", "SMH", "VanEck 半導體", "半導體"),
+    ("BNDW", "BNDW", "Vanguard 全球債券", "債券"),
+    ("BND", "BND", "Vanguard 美國綜合債券", "債券"),
+    ("TLT", "TLT", "iShares 20年期美債", "債券"),
+    ("GLDM", "GLDM", "SPDR 黃金迷你", "商品（黃金）"),
+]
+
+
+def get_etf_universe():
+    rows = []
+    for market, table in (("TW", ETF_TW), ("US", ETF_US)):
+        for ticker, code, name, asset_class in table:
+            rows.append({
+                "ticker": ticker,
+                "code": code,
+                "market": market,
+                "display_name": name,
+                "asset_class": asset_class,
+                "is_etf": True,
+            })
+    return rows
+
+# Yahoo 無 funds_data 時的備援成分股（目前僅 009815）。
+# 權重來自 Wu 舊站 stock-valuation-dashboard 的設定，可能過時，
+# 前端與資料 notes 會標明為備援權重，信心度上限 45。
+ETF_FALLBACK_HOLDINGS = {
+    "009815.TWO": [
+        ("AAPL", 16.55), ("NVDA", 12.66), ("MSFT", 12.04), ("GOOGL", 9.79),
+        ("AMZN", 8.30), ("TSLA", 4.87), ("META", 4.69), ("AVGO", 4.59),
+        ("MU", 2.50), ("AMD", 2.31),
+    ],
+}

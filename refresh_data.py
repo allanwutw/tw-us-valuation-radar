@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yfinance as yf
 
-from universe import get_universe
+from universe import get_universe, get_etf_universe, ETF_FALLBACK_HOLDINGS
 from valuation_engine import run_valuation, assumptions_for, classify_company_type
 from technicals import compute_technicals
 
@@ -218,6 +218,173 @@ def fetch_one(row, market, defer_valuation=False):
 
 
 
+def fetch_etf(row):
+    """ETF row: NAV premium/discount, yield, expense ratio, AUM, tech,
+    plus top holdings for constituent-weighted valuation. No stock
+    DCF/PE fair value is fabricated for an ETF."""
+    ticker, market = row["ticker"], row["market"]
+    etf = {
+        **row,
+        "name": row["display_name"],
+        "price": None,
+        "currency": "TWD" if market == "TW" else "USD",
+        "price_as_of": None,
+        "sector": f"ETF｜{row['asset_class']}",
+        "industry": row["asset_class"],
+        "company_type": "ETF",
+        "nav": None,
+        "premium_pct": None,
+        "dividend_yield_pct": None,
+        "expense_ratio_pct": None,
+        "aum": None,
+        "category": None,
+        "top_holdings": [],
+        "constituent_coverage_pct": None,
+        "constituent_upside_pct": None,
+        "fair_value": None,
+        "bear_value": None,
+        "bull_value": None,
+        "upside_pct": None,
+        "quality_score": None,
+        "confidence": 0,
+        "methods_used": 0,
+        "valuation_status": "ETF：以 NAV 折溢價與成分股加權評估",
+        "valuation_anomalies": [],
+        "outlier_adjusted": False,
+        "universe_verified": False,
+        "verification_detail": "尚未取得可核對的 Yahoo Finance ETF 識別資料",
+        "source": "Yahoo Finance via yfinance",
+        "notes": "",
+        "tech": None,
+    }
+    try:
+        instrument = yf.Ticker(ticker)
+        try:
+            info = instrument.get_info() or {}
+        except Exception as exc:
+            info = {}
+            etf["notes"] = f"基本資料取得失敗：{str(exc)[:120]}"
+        try:
+            history = instrument.history(period="1y", auto_adjust=True)
+            if history is not None and not history.empty:
+                closes = history["Close"].dropna()
+                if not closes.empty:
+                    etf["price"] = number_or_none(closes.iloc[-1])
+                    etf["price_as_of"] = str(closes.index[-1].date())
+                bars = []
+                for stamp, row_ in history.iterrows():
+                    bar = {"date": stamp.date(),
+                           "open": number_or_none(row_.get("Open")),
+                           "high": number_or_none(row_.get("High")),
+                           "low": number_or_none(row_.get("Low")),
+                           "close": number_or_none(row_.get("Close")),
+                           "volume": number_or_none(row_.get("Volume")) or 0}
+                    if None not in (bar["open"], bar["high"], bar["low"], bar["close"]):
+                        bars.append(bar)
+                try:
+                    etf["tech"] = compute_technicals(bars)
+                except Exception as exc:
+                    etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + f"技術指標計算失敗：{str(exc)[:120]}"
+        except Exception as exc:
+            etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + f"行情取得失敗：{str(exc)[:120]}"
+
+        etf["nav"] = number_or_none(info.get("navPrice"))
+        if etf["price"] and etf["nav"]:
+            etf["premium_pct"] = round((etf["price"] / etf["nav"] - 1) * 100, 2)
+        yield_raw = number_or_none(info.get("yield"))
+        if yield_raw is not None:
+            etf["dividend_yield_pct"] = round(yield_raw * 100, 2)
+        etf["aum"] = number_or_none(info.get("totalAssets"))
+        etf["category"] = info.get("category")
+        etf["currency"] = info.get("currency") or etf["currency"]
+        verified = (str(info.get("symbol") or "").upper() == ticker.upper()
+                    and str(info.get("quoteType") or "").upper() == "ETF")
+        etf["universe_verified"] = bool(verified)
+        etf["verification_detail"] = (
+            "Yahoo Finance 回傳代號及 ETF 類型相符" if verified
+            else "未能確認回傳代號／ETF 類型；不代表代號必然錯誤")
+
+        # Expense ratio + top holdings via funds_data (best effort).
+        try:
+            funds = instrument.funds_data
+            ops = funds.fund_operations
+            if ops is not None and "Annual Report Expense Ratio" in ops.index:
+                ratio = number_or_none(ops.loc["Annual Report Expense Ratio"].iloc[0])
+                if ratio is not None:
+                    etf["expense_ratio_pct"] = round(ratio * 100, 3)
+            holdings = funds.top_holdings
+            if holdings is not None and not holdings.empty:
+                for symbol, hrow in holdings.iterrows():
+                    weight = number_or_none(hrow.get("Holding Percent"))
+                    if weight:
+                        etf["top_holdings"].append({
+                            "ticker": str(symbol),
+                            "name": str(hrow.get("Name") or symbol),
+                            "weight_pct": round(weight * 100, 2),
+                        })
+        except Exception:
+            pass  # NAV/yield/tech still usable without funds_data
+        if not etf["top_holdings"] and ticker in ETF_FALLBACK_HOLDINGS:
+            etf["top_holdings"] = [
+                {"ticker": sym, "name": sym, "weight_pct": w}
+                for sym, w in ETF_FALLBACK_HOLDINGS[ticker]
+            ]
+            etf["holdings_fallback"] = True
+            etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + (
+                "Yahoo 無此 ETF 成分股資料，權重採舊站設定備援，可能過時")
+
+        etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + (
+            "ETF 不適用個股 DCF/PE 合理價；NAV 為 Yahoo Finance navPrice，"
+            "可能落後市價一日，大漲跌日折溢價會失真，請以發行商公告淨值為準。")
+    except Exception as exc:
+        etf["valuation_status"] = "ETF 資料取得失敗"
+        etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + "資料取得失敗：" + str(exc)[:180]
+        etf["valuation_anomalies"] = ["資料取得程序發生例外"]
+    return clean_value(etf)
+
+
+def apply_etf_valuation(etfs, stock_markets):
+    """Constituent-weighted implied upside for equity ETFs: live top-
+    holding weights x radar fair-value upside of matched constituents.
+    Bond/commodity ETFs get no fair value (NAV premium is the signal)."""
+    upside_by_ticker = {}
+    for rows in stock_markets.values():
+        for stock in rows:
+            if stock.get("upside_pct") is not None:
+                upside_by_ticker[stock["ticker"].upper()] = stock["upside_pct"]
+    for etf in etfs:
+        if etf["asset_class"] in ("債券", "商品（黃金）"):
+            etf["valuation_status"] = "ETF（債券／商品）：以 NAV 折溢價與殖利率評估，不給成分股估值"
+            etf["confidence"] = 70 if etf.get("nav") else 40
+            continue
+        matched_weight = 0.0
+        weighted = 0.0
+        matched = 0
+        for holding in etf.get("top_holdings") or []:
+            upside = upside_by_ticker.get(holding["ticker"].upper())
+            if upside is None:
+                continue
+            matched_weight += holding["weight_pct"]
+            weighted += holding["weight_pct"] * upside
+            matched += 1
+        etf["constituent_coverage_pct"] = round(matched_weight, 1) if matched else None
+        if matched and matched_weight >= 20 and etf.get("price"):
+            implied = weighted / matched_weight
+            etf["constituent_upside_pct"] = round(implied, 2)
+            etf["upside_pct"] = round(implied, 2)
+            etf["fair_value"] = round(etf["price"] * (1 + implied / 100), 4)
+            etf["methods_used"] = 1
+            etf["confidence"] = 75 if matched_weight >= 50 else 60 if matched_weight >= 35 else 45
+            if etf.get("holdings_fallback"):
+                etf["confidence"] = min(etf["confidence"], 45)
+            etf["valuation_status"] = (
+                f"ETF 成分股加權估值（{matched} 檔成分股在雷達內，"
+                f"權重覆蓋 {matched_weight:.1f}%）")
+        else:
+            etf["valuation_status"] = "ETF：成分股覆蓋不足，以 NAV 折溢價評估"
+            etf["confidence"] = 50 if etf.get("nav") else 35
+
+
 def _median(values):
     vals = sorted(values)
     if not vals:
@@ -398,15 +565,22 @@ def main():
                 apply_valuation(stock, peer_for(stock, peers))
             print(f"{market} {stock['ticker']}: {stock['valuation_status']}")
 
+    etfs = [fetch_etf(row) for row in get_etf_universe()]
+    apply_etf_valuation(etfs, markets)
+    for etf in etfs:
+        print(f"ETF {etf['ticker']}: {etf['valuation_status']}")
+    markets["ETF"] = etfs
+
     accuracy = update_history(markets)
     payload = {
-        "schema_version": 5,
+        "schema_version": 6,
         "accuracy": accuracy,
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "warning": (
             "股票池為候選觀察清單，非每日即時市值排名；行情可能延遲或缺漏。"
             "估值為模型推算；trailing_* 為近四季/目前回報值，非 Forward 預估。legacy forward_ebitda/forward_fcf 欄位僅為相容別名，請勿解讀為預估值；需自行核對，不構成投資建議。"
             "技術分析（tech）以近一年還原日 K 計算（MA/MACD/KD/支撐壓力），僅供參考。"
+            "ETF（markets.ETF）股票型以即時成分股權重×成分股估值漲跌空間計算加權估值，債券／商品型僅看 NAV 折溢價（Yahoo navPrice 可能落後一日）。"
         ),
         "markets": markets,
     }

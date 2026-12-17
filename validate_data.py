@@ -13,7 +13,7 @@ with path.open(encoding="utf-8") as handle:
 if not isinstance(data, dict) or not isinstance(data.get("markets"), dict):
     raise SystemExit("ERROR: invalid top-level JSON structure")
 markets = data["markets"]
-expected = {"TW": 50, "US": 100}
+expected = {"TW": 50, "US": 100, "ETF": 36}
 for market, count in expected.items():
     rows = markets.get(market)
     if not isinstance(rows, list) or len(rows) != count:
@@ -41,4 +41,12 @@ for market, count in expected.items():
             if tech.get("trend") not in ("bullish", "bearish", "neutral"):
                 raise SystemExit(f"ERROR: {row['ticker']} tech trend invalid")
 
-print("DATA VALIDATION PASSED: TW 50 + US 100 = 150 stocks")
+for row in markets.get("ETF", []):
+    for field in ("code", "asset_class", "nav", "premium_pct",
+                  "dividend_yield_pct", "expense_ratio_pct", "top_holdings"):
+        if field not in row:
+            raise SystemExit(f"ERROR: ETF {row.get('ticker')} missing field {field}")
+    if row["asset_class"] in ("債券", "商品（黃金）") and row.get("fair_value") is not None:
+        raise SystemExit(f"ERROR: bond/commodity ETF {row['ticker']} must not carry a fair value")
+
+print("DATA VALIDATION PASSED: TW 50 + US 100 stocks + 36 ETFs")
