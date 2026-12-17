@@ -406,7 +406,7 @@ def main():
         "warning": (
             "股票池為候選觀察清單，非每日即時市值排名；行情可能延遲或缺漏。"
             "估值為模型推算；trailing_* 為近四季/目前回報值，非 Forward 預估。legacy forward_ebitda/forward_fcf 欄位僅為相容別名，請勿解讀為預估值；需自行核對，不構成投資建議。"
-            "技術分析（tech）以近一年還原日 K 計算（MA/RSI/MACD/KD/支撐壓力），僅供參考。"
+            "技術分析（tech）以近一年還原日 K 計算（MA/MACD/KD/支撐壓力），僅供參考。"
         ),
         "markets": markets,
     }

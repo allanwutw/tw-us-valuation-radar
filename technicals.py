@@ -178,11 +178,8 @@ def compute_technicals(bars):
         signals.append("MACD 黃金交叉（近5日）")
     elif macd_cross == "death":
         signals.append("MACD 死亡交叉（近5日）")
-    if rsi_now is not None:
-        if rsi_now >= 70:
-            signals.append(f"RSI {rsi_now:.0f} 超買")
-        elif rsi_now <= 30:
-            signals.append(f"RSI {rsi_now:.0f} 超賣")
+    # RSI is still computed (strength-score component, rsi14 field) but not
+    # displayed; KD high/low signals cover overbought/oversold in the UI.
     k_now, d_now = last(k_line), last(d_line)
     if k_now is not None and d_now is not None:
         if k_now >= 80:
