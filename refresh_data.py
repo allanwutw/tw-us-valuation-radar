@@ -47,7 +47,7 @@ RETRY_BASE_SEC = float(os.environ.get("REFRESH_RETRY_BASE_SEC", "2"))
 TODAY = date.today()
 
 STATS = {"download_calls": 0, "history_fallback_calls": 0, "info_calls": 0,
-         "funds_calls": 0, "financials_calls": 0, "retries": 0, "cache_hits": 0, "cache_refreshes": 0}
+         "funds_calls": 0, "moneydj_calls": 0, "financials_calls": 0, "retries": 0, "cache_hits": 0, "cache_refreshes": 0}
 PREVIOUS = {}   # ticker -> previous run's row (stale fallback source)
 CACHE = {}      # ticker -> fundamentals_cache entry persisted in latest.json
 
@@ -619,6 +619,53 @@ def fetch_009815_holdings():
     return holdings, as_of or TODAY.isoformat()
 
 
+MONEYDJ_EQUITY_EXCLUDE = {"00712.TW"}  # REIT ETF: Wu said leave alone
+
+
+def fetch_moneydj_holdings(ticker, market):
+    """Full constituent holdings from MoneyDJ (basic0007b = 全部持股).
+    TW ETFs: etfid=<code>.tw; US ETFs: etfid=<code>. Constituent codes
+    arrive as 2330.TW / AAPL.US / 005930.KS; map .US to bare US ticker,
+    keep .TW/.TWO, leave other markets unmatched. Returns
+    (top-50 holdings, as_of) or raises."""
+    code = ticker.split(".")[0]
+    etfid = f"{code}.tw" if market == "TW" else code
+    url = ("https://www.moneydj.com/etf/x/basic/basic0007b.xdjhtm"
+           f"?etfid={etfid}")
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    STATS["moneydj_calls"] += 1
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        html = resp.read().decode("utf-8", "ignore")
+    if "查無此ETF" in html:
+        raise ValueError(f"MoneyDJ 查無此ETF {etfid}")
+    dates = re.findall(r"資料日期：(20\d\d)/(\d\d)/(\d\d)", html)
+    as_of = "-".join(dates[-1]) if dates else TODAY.isoformat()
+    holdings, seen = [], set()
+    for raw, name, weight in re.findall(
+            r"etfid=([A-Za-z0-9.\-]+)&back=[^']*'>([^<]+)</a></td>"
+            r'<td class="col06">([\d.]+)</td>', html):
+        w = float(weight)
+        if w <= 0:
+            continue
+        if raw.upper().endswith(".US"):
+            symbol = raw[:-3].upper()
+        else:
+            symbol = raw.upper()
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        clean_name = re.sub(r"\([^)]*\)$", "", name).strip() or symbol
+        holdings.append({"ticker": symbol, "name": clean_name,
+                         "weight_pct": w})
+    total = sum(h["weight_pct"] for h in holdings)
+    if len(holdings) < 5 or not (40 <= total <= 105):
+        raise ValueError(
+            f"MoneyDJ holdings parse invalid {ticker}: "
+            f"n={len(holdings)} total={total:.1f}")
+    holdings.sort(key=lambda h: -h["weight_pct"])
+    return holdings[:50], as_of
+
+
 def fetch_etf(row, bars=None):
     """ETF row: NAV premium/discount, yield, expense ratio, AUM, tech,
     plus top holdings for constituent-weighted valuation. No stock
@@ -699,9 +746,13 @@ def fetch_etf(row, bars=None):
         # Expense ratio + top holdings: 7-day staggered cache.
         entry = CACHE.get(ticker)
         funds_fields = None
-        # 009815 cache predating holdings_source holds old fallback weights.
-        if ticker == "009815.TWO" and entry and \
-                not entry.get("fields", {}).get("holdings_source"):
+        # Equity-ETF caches predating the MoneyDJ source hold Yahoo
+        # top-10 (or 009815 fallback) weights: refetch once to switch.
+        equity_etf = (row["asset_class"] not in ("債券", "商品（黃金）")
+                      and ticker not in MONEYDJ_EQUITY_EXCLUDE)
+        if equity_etf and entry and not str(
+                entry.get("fields", {}).get("holdings_source") or ""
+        ).startswith("MoneyDJ"):
             entry = None
         if entry and entry.get("kind") == "etf_funds" and not cache_due(ticker):
             funds_fields = copy.deepcopy(entry["fields"])
@@ -715,20 +766,40 @@ def fetch_etf(row, bars=None):
                     result = {"expense_ratio_pct": None, "top_holdings": [],
                               "holdings_fallback": False,
                               "holdings_source": None, "holdings_as_of": None}
-                    if ticker == "009815.TWO":
-                        holdings, as_of = fetch_009815_holdings()
-                        result["top_holdings"] = holdings
-                        result["holdings_source"] = "etfinfo.tw（投信揭露）"
-                        result["holdings_as_of"] = as_of
-                        return result
-                    ops = funds.fund_operations
+                    if equity_etf:
+                        try:
+                            holdings, as_of = fetch_moneydj_holdings(
+                                ticker, market)
+                            result["top_holdings"] = holdings
+                            result["holdings_source"] = "MoneyDJ 持股明細"
+                            result["holdings_as_of"] = as_of
+                        except Exception:
+                            if ticker == "009815.TWO":
+                                holdings, as_of = fetch_009815_holdings()
+                                result["top_holdings"] = holdings
+                                result["holdings_source"] = \
+                                    "etfinfo.tw（投信揭露，MoneyDJ 失敗備援）"
+                                result["holdings_as_of"] = as_of
+                                return result
+                            # else fall through to Yahoo top-10 below
+                    try:
+                        ops = funds.fund_operations
+                    except Exception:
+                        ops = None
                     if ops is not None and "Annual Report Expense Ratio" in ops.index:
                         ratio = number_or_none(
                             ops.loc["Annual Report Expense Ratio"].iloc[0])
                         if ratio is not None:
                             result["expense_ratio_pct"] = round(ratio * 100, 3)
-                    holdings = funds.top_holdings
-                    if holdings is not None and not holdings.empty:
+                    try:
+                        holdings = funds.top_holdings
+                    except Exception:
+                        holdings = None
+                    if not result["top_holdings"] and holdings is not None \
+                            and not holdings.empty:
+                        result["holdings_source"] = \
+                            "Yahoo Finance 前十大（MoneyDJ 失敗備援）"
+                        result["holdings_as_of"] = TODAY.isoformat()
                         for symbol, hrow in holdings.iterrows():
                             weight = number_or_none(hrow.get("Holding Percent"))
                             if weight:
