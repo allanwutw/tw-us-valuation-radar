@@ -474,6 +474,22 @@ def _scenario_values(f, a, scenario):
     )
     if v["EPV"] is not None and not safe_positive(v["EPV"]):
         v["EPV"] = None
+    # Own-history multiples: this company's own historical median PE/PB
+    # (annual financials x monthly prices, cached in refresh_data). Captures
+    # durable quality premia (e.g. payment networks) that fixed/peer
+    # multiples miss, without anchoring fair value to today's price: the
+    # multiple comes from past years, applied to normalized current EPS/BVPS.
+    # Excluded for cyclicals, where historical PE inverts through the cycle.
+    hist_factor = {"bear": 0.85, "base": 1.0, "bull": 1.15}.get(scenario, 1.0)
+    hist_pe = f.get("hist_pe_median")
+    v["Hist_PE"] = (
+        pe_value(eps, clamp(hist_pe, 5, 60) * hist_factor)
+        if company_type != "cyclical" and safe_positive(hist_pe) else None)
+    hist_pb = f.get("hist_pb_median")
+    v["Hist_PB"] = (
+        pb_value(bvps, clamp(hist_pb, 0.5, 30) * hist_factor)
+        if company_type in ("financial", "utility_dividend", "general")
+        and safe_positive(hist_pb) else None)
     return v
 
 
@@ -483,19 +499,33 @@ def _aggregate_models(model_values, f, a):
     # after down-weighting; the median cannot be moved by a single outlier.
     company_type = classify_company_type(f)
     if company_type == "financial":
-        names = ("PE", "PB", "DDM_Multistage", "Residual_Income")
+        names = ("PE", "PB", "DDM_Multistage", "Residual_Income",
+                 "Hist_PE", "Hist_PB")
     elif company_type == "cyclical":
         names = ("PE", "EV_EBITDA", "DCF_Growth_Exit_5Y", "DDM_Multistage")
     elif company_type == "utility_dividend":
-        names = ("DDM_Multistage", "PE", "EV_EBITDA", "DCF_Growth_Exit_5Y")
+        names = ("DDM_Multistage", "PE", "EV_EBITDA", "DCF_Growth_Exit_5Y",
+                 "Hist_PE", "Hist_PB")
     else:  # growth / general
-        names = ("PE", "EV_EBITDA", "DCF_Growth_Exit_5Y", "DDM_Multistage")
-    used = [name for name in names if safe_positive(model_values.get(name))]
+        names = ("PE", "EV_EBITDA", "DCF_Growth_Exit_5Y", "DDM_Multistage",
+                 "Hist_PE", "Hist_PB")
+    price = f.get("price")
+    def _usable(name):
+        value = model_values.get(name)
+        if not safe_positive(value):
+            return False
+        # Model-level suppression: a single model landing >2.5x or <0.4x
+        # price (e.g. own-history PE after EPS has grown far beyond the
+        # historical base) must not shift the median.
+        if safe_positive(price) and not (0.4 <= value / price <= 2.5):
+            return False
+        return True
+    used = [name for name in names if _usable(name)]
     if len(used) < 3:
         # Conservative cash anchors only supplement, never drag the median
         # of a growth company that already has three primary models.
         for extra in ("EPV", "FCF_Yield"):
-            if extra not in used and safe_positive(model_values.get(extra)):
+            if extra not in used and _usable(extra):
                 used.append(extra)
             if len(used) >= 3:
                 break
@@ -543,24 +573,30 @@ def run_valuation(f, assumptions):
                       "trailing_revenue", "trailing_ebit", "net_debt",
                       "diluted_shares")
     completeness = sum(f.get(k) is not None for k in input_keys) / len(input_keys)
+    breakdown = {"base": 45, "completeness": round(completeness * 30, 1),
+                 "quality": round(quality * 0.25, 1), "penalties": []}
     confidence = 45 + completeness * 30 + quality * 0.25
+    def penalize(points, label):
+        nonlocal confidence
+        confidence -= points
+        breakdown["penalties"].append({"label": label, "points": -points})
     if had_outlier:
-        confidence -= 12
+        penalize(12, "模型差距過大（採中位數）")
     used_vals = [v for v, _ in used_pairs]
     if len(used_vals) >= 2:
         dispersion = max(used_vals) / min(used_vals)
         if dispersion > 5:
-            confidence -= 10
+            penalize(10, "模型估值分散 >5 倍")
         elif dispersion > 2:
-            confidence -= 5
+            penalize(5, "模型估值分散 >2 倍")
     if len(used_pairs) < 3:
-        confidence -= 15
+        penalize(15, "適用模型不足三種")
     if len(issues) >= 2:
-        confidence -= 8
+        penalize(8, "資料異常訊息多項")
     if any("Forward EPS 與 Trailing EPS" in issue for issue in issues):
-        confidence -= 10
+        penalize(10, "Forward/Trailing EPS 差異過大")
     if fair_value_extreme:
-        confidence -= 20
+        penalize(20, "合理價偏離現價過大（已抑制）")
     confidence = round(clamp(confidence, 0, 100), 1)
 
     severe = any(k in issue for issue in issues for k in (
@@ -582,6 +618,9 @@ def run_valuation(f, assumptions):
         "raw_fair_value": raw_base,
         "quality_score": quality,
         "confidence": confidence,
+        "confidence_breakdown": breakdown,
+        "discount_rate_pct": round(assumptions.get("cost_of_equity_base", 0.10) * 100, 2),
+        "beta": f.get("beta"),
         "methods_used": len(used_pairs),
         "methods_used_names": used_names,
         "model_values_base": base_values,
@@ -606,7 +645,7 @@ def run_valuation(f, assumptions):
     }
 
 
-def assumptions_for(industry, sector=None, peer=None, company_type=None):
+def assumptions_for(industry, sector=None, peer=None, company_type=None, beta=None, market=None):
     i = str(industry or "").lower()
     common = dict(
         growth_base=0.04, growth_bear=0.01, growth_bull=0.07,
@@ -652,6 +691,20 @@ def assumptions_for(industry, sector=None, peer=None, company_type=None):
     # sector/industry peer median, hard-capped so calibration can never
     # reintroduce extremes (an earlier unbounded peer simulation was
     # unreliable). Bear/bull keep a fixed spread around the blended base.
+    # Beta-based discount rate (CAPM), clamped: TW CoE 9-12%, US 8-11%.
+    # WACC = CoE - 1pp (debt is cheaper than equity), same clamp shifted.
+    if finite_number(beta) and 0 < beta < 3:
+        if str(market or "").upper() == "TW":
+            coe = clamp(0.02 + beta * 0.065, 0.09, 0.12)
+        else:
+            coe = clamp(0.043 + beta * 0.05, 0.08, 0.11)
+        wacc = clamp(coe - 0.01, 0.07, 0.11)
+        common.update(cost_of_equity=round(coe, 4),
+                      cost_of_equity_base=round(coe, 4),
+                      cost_of_equity_bear=round(coe + 0.015, 4),
+                      cost_of_equity_bull=round(max(coe - 0.005, 0.06), 4),
+                      wacc=round(wacc, 4), wacc_bear=round(wacc + 0.01, 4),
+                      wacc_bull=round(max(wacc - 0.01, 0.06), 4))
     peer = peer or {}
     if company_type == "financial":
         pe_floor, pe_cap, ev_floor, ev_cap = 7, 16, 6, 14

@@ -37,13 +37,14 @@ HISTORY = DATA_DIR / "history.json"
 
 FUNDAMENTALS_TTL_DAYS = 5
 ETF_FUNDS_TTL_DAYS = 7
+HIST_TTL_DAYS = 90  # own-history multiples: annual data, refresh rarely
 DOWNLOAD_CHUNK = 50
 RETRY_ATTEMPTS = 3
 RETRY_BASE_SEC = float(os.environ.get("REFRESH_RETRY_BASE_SEC", "2"))
 TODAY = date.today()
 
 STATS = {"download_calls": 0, "history_fallback_calls": 0, "info_calls": 0,
-         "funds_calls": 0, "retries": 0, "cache_hits": 0, "cache_refreshes": 0}
+         "funds_calls": 0, "financials_calls": 0, "retries": 0, "cache_hits": 0, "cache_refreshes": 0}
 PREVIOUS = {}   # ticker -> previous run's row (stale fallback source)
 CACHE = {}      # ticker -> fundamentals_cache entry persisted in latest.json
 
@@ -53,6 +54,7 @@ STOCK_FUND_FIELDS = (
     "trailing_revenue", "trailing_ebit", "forward_ebitda", "forward_fcf",
     "revenue", "ebit", "dividend_rate", "diluted_shares", "net_debt",
     "fcf_margin_ttm", "fcf_margin", "net_debt_to_ebitda",
+    "beta", "analyst_target", "analyst_count",
     "universe_verified", "verification_detail",
 )
 ETF_FUNDS_FIELDS = ("expense_ratio_pct", "top_holdings", "holdings_fallback")
@@ -161,7 +163,7 @@ def load_previous():
         return
     for ticker, row in PREVIOUS.items():
         if row.get("is_etf"):
-            fields = {k: row.get(k) for k in ETF_FUNDS_FIELDS}
+            fields = {k: row[k] for k in ETF_FUNDS_FIELDS if k in row}
             if fields.get("top_holdings"):
                 CACHE[ticker] = {
                     "kind": "etf_funds", "fetched_at": previous_date,
@@ -169,7 +171,7 @@ def load_previous():
                         days=1 + _stagger_days(ticker, ETF_FUNDS_TTL_DAYS))).isoformat(),
                     "fields": fields}
         else:
-            fields = {k: row.get(k) for k in STOCK_FUND_FIELDS}
+            fields = {k: row[k] for k in STOCK_FUND_FIELDS if k in row}
             if fields.get("sector") or fields.get("forward_eps") is not None:
                 CACHE[ticker] = {
                     "kind": "stock", "fetched_at": previous_date,
@@ -344,12 +346,129 @@ def extract_stock_fields(info, ticker, market, curated_name):
     ebitda = fields["trailing_ebitda"]
     fields["net_debt_to_ebitda"] = (fields["net_debt"] / ebitda
                                     if ebitda and fields["net_debt"] is not None else None)
+    fields["beta"] = number_or_none(info.get("beta"))
+    # Analyst target is display-only reference; never enters aggregation
+    # (targets anchor to current price and are systematically optimistic).
+    fields["analyst_target"] = number_or_none(info.get("targetMedianPrice"))
+    fields["analyst_count"] = number_or_none(info.get("numberOfAnalystOpinions"))
     fields["universe_verified"] = is_verified(ticker, info, market)
     fields["verification_detail"] = (
         "Yahoo Finance 回傳代號及股票類型相符" if fields["universe_verified"]
         else "未能確認回傳代號／股票類型；不代表股票代號必然錯誤")
     fields["_notes"] = "；".join(notes)
     return fields
+
+
+def _median_or_none(values):
+    vals = sorted(v for v in values if v is not None and v > 0)
+    if len(vals) < 2:
+        return None
+    n = len(vals)
+    return round(vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2, 2)
+
+
+def fetch_hist_multiples(ticker, monthly_closes):
+    """Own-history median PE/PB: for each fiscal year, price near fiscal
+    year-end / EPS (net income / shares) and / BVPS (equity / shares).
+    Two statement calls; cached 90 days staggered, so steady state is
+    ~2 tickers/day. Monthly closes come from one batch download."""
+    instrument = yf.Ticker(ticker)
+    income = with_retry(f"income {ticker}", lambda: instrument.income_stmt,
+                        "financials_calls", attempts=2)
+    balance = with_retry(f"balance {ticker}", lambda: instrument.balance_sheet,
+                         "financials_calls", attempts=2)
+    def row_values(frame, names):
+        for name in names:
+            if frame is not None and name in frame.index:
+                return {str(col)[:10]: number_or_none(frame.loc[name, col])
+                        for col in frame.columns}
+        return {}
+    net_income = row_values(income, ("Net Income Common Stockholders",
+                                     "Net Income"))
+    equity = row_values(balance, ("Common Stock Equity",
+                                  "Stockholders Equity"))
+    shares = row_values(balance, ("Ordinary Shares Number", "Share Issued"))
+    pes, pbs = [], []
+    for fy_end, ni in net_income.items():
+        sh = shares.get(fy_end)
+        price = monthly_closes.get(fy_end[:7])  # fiscal year-end month close
+        if not price or not sh or sh <= 0:
+            continue
+        if ni and ni > 0:
+            pe = price / (ni / sh)
+            if 3 <= pe <= 80:
+                pes.append(pe)
+        eq = equity.get(fy_end)
+        if eq and eq > 0:
+            pb = price / (eq / sh)
+            if 0.3 <= pb <= 40:
+                pbs.append(pb)
+    return {"hist_pe_median": _median_or_none(pes),
+            "hist_pb_median": _median_or_none(pbs),
+            "hist_years": max(len(pes), len(pbs))}
+
+
+def monthly_closes_for(tickers):
+    """Batch 5y monthly closes for tickers whose hist cache is due."""
+    result = {t: {} for t in tickers}
+    for start in range(0, len(tickers), DOWNLOAD_CHUNK):
+        chunk = tickers[start:start + DOWNLOAD_CHUNK]
+        try:
+            frame = with_retry(
+                f"monthly[{start}]",
+                lambda chunk=chunk: yf.download(
+                    chunk, period="5y", interval="1mo", auto_adjust=True,
+                    group_by="ticker", threads=False, progress=False),
+                "download_calls")
+        except Exception as exc:
+            print(f"monthly download failed chunk {start}: {str(exc)[:100]}")
+            continue
+        if frame is None or getattr(frame, "empty", True):
+            continue
+        for ticker in chunk:
+            try:
+                sub = frame[ticker] if len(chunk) > 1 else frame
+                for stamp, row_ in sub.iterrows():
+                    close = number_or_none(row_.get("Close"))
+                    if close:
+                        result[ticker][str(stamp)[:7]] = close
+            except Exception:
+                pass
+    return result
+
+
+def attach_hist_multiples(markets):
+    """Fill hist_pe/pb_median from 90-day staggered cache (persisted in
+    latest.json fundamentals_cache under '<ticker>#hist'); fetch only due
+    tickers. First deploy seeds all 150 once, then ~2/day."""
+    stocks = [row for rows in markets.values() for row in rows]
+    due = []
+    for stock in stocks:
+        entry = CACHE.get(stock["ticker"] + "#hist")
+        if entry and entry.get("next_refresh", "") > TODAY.isoformat():
+            stock.update(entry["fields"])
+            STATS["cache_hits"] += 1
+        else:
+            due.append(stock)
+    if not due:
+        return
+    closes = monthly_closes_for([s["ticker"] for s in due])
+    for stock in due:
+        ticker = stock["ticker"]
+        try:
+            fields = fetch_hist_multiples(ticker, closes.get(ticker) or {})
+            cache_store(ticker + "#hist", "hist", fields, HIST_TTL_DAYS,
+                        initial=CACHE.get(ticker + "#hist") is None)
+            stock.update(fields)
+        except Exception as exc:
+            entry = CACHE.get(ticker + "#hist")
+            if entry:
+                stock.update(entry["fields"])
+                stock["stale"] = True
+            else:
+                stock.update({"hist_pe_median": None, "hist_pb_median": None,
+                              "hist_years": 0})
+            print(f"hist multiples failed {ticker}: {str(exc)[:100]}")
 
 
 def fetch_one(row, market, bars=None, defer_valuation=False):
@@ -385,6 +504,12 @@ def fetch_one(row, market, bars=None, defer_valuation=False):
         "roe": None,
         "fcf_margin": None,
         "net_debt_to_ebitda": None,
+        "beta": None,
+        "analyst_target": None,
+        "analyst_count": None,
+        "hist_pe_median": None,
+        "hist_pb_median": None,
+        "hist_years": 0,
         "fair_value": None,
         "bear_value": None,
         "bull_value": None,
@@ -409,7 +534,7 @@ def fetch_one(row, market, bars=None, defer_valuation=False):
         # Fundamentals: cache unless due; on fetch failure keep old cache.
         entry = CACHE.get(ticker)
         fields = None
-        if entry and not cache_due(ticker):
+        if entry and not cache_due(ticker) and "analyst_target" in entry["fields"]:
             fields = copy.deepcopy(entry["fields"])
             stock["fundamentals_as_of"] = entry.get("fetched_at")
             STATS["cache_hits"] += 1
@@ -714,7 +839,11 @@ def apply_valuation(stock, peer=None):
         stock,
         assumptions_for(stock.get("industry") or stock.get("sector"),
                         sector=stock.get("sector"), peer=peer,
-                        company_type=classify_company_type(stock)))
+                        company_type=classify_company_type(stock),
+                        beta=stock.get("beta"),
+                        market=stock.get("market") or (
+                            "TW" if stock["ticker"].endswith((".TW", ".TWO"))
+                            else "US")))
     stock.update(valuation)
     if stock["fair_value"] is not None and stock["price"] not in (None, 0):
         stock["upside_pct"] = (stock["fair_value"] / stock["price"] - 1) * 100
@@ -759,6 +888,37 @@ def _split_accuracy(by_date, days, kind):
     }
 
 
+def spearman_ic(pairs):
+    """Spearman rank correlation between past upside and later return.
+    Measures whether valuation ranking predicts relative performance."""
+    pairs = [(x, y) for x, y in pairs
+             if isinstance(x, (int, float)) and isinstance(y, (int, float))]
+    if len(pairs) < 10:
+        return None
+    def ranks(values):
+        order = sorted(range(len(values)), key=lambda i: values[i])
+        out = [0.0] * len(values)
+        i = 0
+        while i < len(order):
+            j = i
+            while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+                j += 1
+            avg = (i + j) / 2 + 1
+            for k in range(i, j + 1):
+                out[order[k]] = avg
+            i = j + 1
+        return out
+    rx, ry = ranks([p[0] for p in pairs]), ranks([p[1] for p in pairs])
+    n = len(pairs)
+    mx, my = sum(rx) / n, sum(ry) / n
+    cov = sum((a - mx) * (b - my) for a, b in zip(rx, ry))
+    vx = sum((a - mx) ** 2 for a in rx)
+    vy = sum((b - my) ** 2 for b in ry)
+    if vx <= 0 or vy <= 0:
+        return None
+    return round(cov / math.sqrt(vx * vy), 3)
+
+
 def update_history(markets):
     """Append today's fair values to data/history.json (one record per day)
     and score past fair values against later prices, so valuation accuracy
@@ -795,6 +955,7 @@ def update_history(markets):
     horizons = {}
     for days in (30, 90, 180, 365):
         errors, hits, total = [], 0, 0
+        ic_pairs = []
         for past_date, past_records in by_date.items():
             later_date = (date.fromisoformat(past_date) + timedelta(days=days)).isoformat()
             later = by_date.get(later_date)
@@ -806,6 +967,9 @@ def update_history(markets):
                     continue
                 errors.append(abs(past["fair_value"] - now["price"]) / now["price"] * 100)
                 if past.get("price") and past.get("upside_pct") is not None:
+                    ic_pairs.append((past["upside_pct"],
+                                     (now["price"] / past["price"] - 1) * 100))
+                if past.get("price") and past.get("upside_pct") is not None:
                     total += 1
                     moved_up = now["price"] > past["price"]
                     if (past["upside_pct"] > 0) == moved_up:
@@ -816,6 +980,7 @@ def update_history(markets):
                 "samples": len(errors),
                 "median_error_pct": round(errors[len(errors) // 2], 1),
                 "direction_hit_rate_pct": round(hits / total * 100, 1) if total else None,
+                "spearman_ic": spearman_ic(ic_pairs),
                 "by_model": _split_accuracy(by_date, days, "model"),
                 "by_sector": _split_accuracy(by_date, days, "sector"),
             }
@@ -838,6 +1003,7 @@ def main():
             stock = fetch_one(row, market, bars=bars_by_ticker.get(row["ticker"]),
                               defer_valuation=True)
             markets[market].append(stock)
+    attach_hist_multiples(markets)
     peers = peer_medians(markets)
     for market, rows in markets.items():
         for stock in rows:
@@ -863,18 +1029,21 @@ def main():
         "runtime_sec": round(time.time() - started, 1),
     }
     payload = {
-        "schema_version": 7,
+        "schema_version": 8,
         "accuracy": accuracy,
         "refresh_stats": refresh_stats,
         # Persisted cache: workflow already commits/deploys latest.json.
-        "fundamentals_cache": {t: CACHE[t] for t in all_tickers if t in CACHE},
+        "fundamentals_cache": {t: CACHE[t] for t in
+                               all_tickers + [t + "#hist" for t in all_tickers]
+                               if t in CACHE},
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "warning": (
             "股票池為候選觀察清單，非每日即時市值排名；行情可能延遲或缺漏。"
             "估值為模型推算；trailing_* 為近四季/目前回報值，非 Forward 預估。legacy forward_ebitda/forward_fcf 欄位僅為相容別名，請勿解讀為預估值；需自行核對，不構成投資建議。"
             "技術分析（tech）以近一年還原日 K 計算（MA/MACD/KD/支撐壓力），僅供參考。"
             "ETF（markets.ETF）股票型以成分股權重×成分股估值漲跌空間計算加權估值，債券／商品型僅看 NAV 折溢價（Yahoo navPrice 可能落後一日）。"
-            "防限流：K線批次下載、基本面5天快取輪替（fundamentals_as_of）、ETF費用率/成分股7天快取；抓取失敗沿用舊值並標記 stale 與 data_as_of。"
+            "防限流：K線批次下載、基本面5天快取輪替（fundamentals_as_of）、ETF費用率/成分股7天快取、自身歷史倍數90天快取；抓取失敗沿用舊值並標記 stale 與 data_as_of。"
+            "分析師目標價（analyst_target）僅供參考顯示，不進估值聚合；折現率以 Beta CAPM 計算並夾範圍（台股9-12%、美股8-11%）。"
         ),
         "markets": markets,
     }

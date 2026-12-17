@@ -41,6 +41,17 @@ for market, count in expected.items():
             if tech.get("trend") not in ("bullish", "bearish", "neutral"):
                 raise SystemExit(f"ERROR: {row['ticker']} tech trend invalid")
 
+for market in ("TW", "US"):
+    for row in markets[market]:
+        for field in ("beta", "analyst_target", "analyst_count",
+                      "hist_pe_median", "hist_pb_median",
+                      "confidence_breakdown"):
+            if field not in row:
+                raise SystemExit(f"ERROR: {row.get('ticker')} missing {field}")
+        # Analyst target is display-only: it must never be a model input.
+        if "Analyst" in str(row.get("methods_used_names") or ""):
+            raise SystemExit(f"ERROR: {row['ticker']} analyst target in models")
+
 for row in markets.get("ETF", []):
     for field in ("code", "asset_class", "nav", "premium_pct",
                   "dividend_yield_pct", "expense_ratio_pct", "top_holdings"):
