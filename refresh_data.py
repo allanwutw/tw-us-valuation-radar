@@ -1,6 +1,25 @@
-"""Fetch market data and produce data/latest.json for the static dashboard."""
+"""Fetch market data and produce data/latest.json for the static dashboard.
+
+Anti-rate-limit design (Yahoo/yfinance has no published quota and GitHub
+Actions uses shared IPs):
+- OHLCV via chunked yf.download instead of per-ticker history calls;
+  per-ticker history only as fallback for tickers missing from the batch.
+- Slow-changing stock fundamentals cached inside data/latest.json
+  (fundamentals_cache; the workflow already commits/deploys that file, so
+  no workflow change is needed) with a 5-day TTL and staggered refresh,
+  so only ~1/5 of stocks need get_info on a given day. ETF expense ratio /
+  top holdings cached 7 days; ETF NAV/yield still fetched daily (36 calls).
+- Bounded retry with exponential backoff + jitter on 429/transient errors.
+- A ticker that still fails keeps the previous run's values, marked
+  stale with data_as_of, instead of failing the whole refresh.
+"""
+import copy
+import hashlib
 import json
 import math
+import os
+import random
+import time
 from datetime import datetime, timezone, date, timedelta
 from pathlib import Path
 
@@ -15,6 +34,28 @@ DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
 OUTPUT = DATA_DIR / "latest.json"
 HISTORY = DATA_DIR / "history.json"
+
+FUNDAMENTALS_TTL_DAYS = 5
+ETF_FUNDS_TTL_DAYS = 7
+DOWNLOAD_CHUNK = 50
+RETRY_ATTEMPTS = 3
+RETRY_BASE_SEC = float(os.environ.get("REFRESH_RETRY_BASE_SEC", "2"))
+TODAY = date.today()
+
+STATS = {"download_calls": 0, "history_fallback_calls": 0, "info_calls": 0,
+         "funds_calls": 0, "retries": 0, "cache_hits": 0, "cache_refreshes": 0}
+PREVIOUS = {}   # ticker -> previous run's row (stale fallback source)
+CACHE = {}      # ticker -> fundamentals_cache entry persisted in latest.json
+
+STOCK_FUND_FIELDS = (
+    "name", "sector", "industry", "currency", "market_cap", "forward_eps",
+    "trailing_eps", "bvps", "roe", "trailing_ebitda", "trailing_fcf",
+    "trailing_revenue", "trailing_ebit", "forward_ebitda", "forward_fcf",
+    "revenue", "ebit", "dividend_rate", "diluted_shares", "net_debt",
+    "fcf_margin_ttm", "fcf_margin", "net_debt_to_ebitda",
+    "universe_verified", "verification_detail",
+)
+ETF_FUNDS_FIELDS = ("expense_ratio_pct", "top_holdings", "holdings_fallback")
 
 
 def number_or_none(value):
@@ -51,7 +92,267 @@ def clean_value(value):
         return str(value)
 
 
-def fetch_one(row, market, defer_valuation=False):
+_TRANSIENT_HINTS = ("429", "rate limit", "ratelimit", "too many requests",
+                    "timeout", "timed out", "connection", "temporarily",
+                    "502", "503", "504", "empty info")
+
+
+def with_retry(label, fn, counter, attempts=RETRY_ATTEMPTS):
+    """Bounded retry with exponential backoff + jitter, transient errors only."""
+    for attempt in range(attempts):
+        STATS[counter] += 1
+        try:
+            return fn()
+        except Exception as exc:
+            message = str(exc).lower()
+            transient = any(hint in message for hint in _TRANSIENT_HINTS)
+            if not transient or attempt == attempts - 1:
+                raise
+            STATS["retries"] += 1
+            delay = RETRY_BASE_SEC * (2 ** attempt) + random.uniform(0, 1)
+            print(f"retry {label} in {delay:.1f}s after: {str(exc)[:100]}")
+            time.sleep(delay)
+
+
+def _stagger_days(ticker, ttl):
+    return int(hashlib.md5(ticker.encode()).hexdigest(), 16) % ttl
+
+
+def cache_due(ticker):
+    entry = CACHE.get(ticker)
+    if not entry:
+        return True
+    next_refresh = entry.get("next_refresh") or ""
+    return next_refresh <= TODAY.isoformat()
+
+
+def cache_store(ticker, kind, fields, ttl, initial=False):
+    # Initial seeding staggers next_refresh over the TTL window so the
+    # whole universe does not expire (and refetch) on the same day.
+    offset = 1 + _stagger_days(ticker, ttl) if initial else ttl
+    CACHE[ticker] = {
+        "kind": kind,
+        "fetched_at": TODAY.isoformat(),
+        "next_refresh": (TODAY + timedelta(days=offset)).isoformat(),
+        "fields": copy.deepcopy(fields),
+    }
+    STATS["cache_refreshes"] += 1
+
+
+def load_previous():
+    """Load previous latest.json: stale-fallback rows + fundamentals cache.
+    First run after this change seeds the cache from previous rows (their
+    fundamentals are at most one run old) with staggered expiry, avoiding
+    a 186-ticker get_info burst on deploy day."""
+    if not OUTPUT.exists():
+        return
+    try:
+        payload = json.loads(OUTPUT.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    previous_date = str(payload.get("updated_at") or "")[:10] or TODAY.isoformat()
+    for rows in (payload.get("markets") or {}).values():
+        for row in rows or []:
+            if row.get("ticker"):
+                PREVIOUS[row["ticker"]] = row
+    cached = payload.get("fundamentals_cache")
+    if isinstance(cached, dict) and cached:
+        CACHE.update(cached)
+        return
+    for ticker, row in PREVIOUS.items():
+        if row.get("is_etf"):
+            fields = {k: row.get(k) for k in ETF_FUNDS_FIELDS}
+            if fields.get("top_holdings"):
+                CACHE[ticker] = {
+                    "kind": "etf_funds", "fetched_at": previous_date,
+                    "next_refresh": (TODAY + timedelta(
+                        days=1 + _stagger_days(ticker, ETF_FUNDS_TTL_DAYS))).isoformat(),
+                    "fields": fields}
+        else:
+            fields = {k: row.get(k) for k in STOCK_FUND_FIELDS}
+            if fields.get("sector") or fields.get("forward_eps") is not None:
+                CACHE[ticker] = {
+                    "kind": "stock", "fetched_at": previous_date,
+                    "next_refresh": (TODAY + timedelta(
+                        days=1 + _stagger_days(ticker, FUNDAMENTALS_TTL_DAYS))).isoformat(),
+                    "fields": fields}
+
+
+def bars_from_frame(frame):
+    bars = []
+    if frame is None:
+        return bars
+    try:
+        frame = frame.dropna(subset=["Close"])
+    except Exception:
+        return bars
+    for stamp, row_ in frame.iterrows():
+        bar = {"date": stamp.date(),
+               "open": number_or_none(row_.get("Open")),
+               "high": number_or_none(row_.get("High")),
+               "low": number_or_none(row_.get("Low")),
+               "close": number_or_none(row_.get("Close")),
+               "volume": number_or_none(row_.get("Volume")) or 0}
+        if None not in (bar["open"], bar["high"], bar["low"], bar["close"]):
+            bars.append(bar)
+    return bars
+
+
+def download_bars(tickers):
+    """Chunked yf.download for all tickers; per-ticker history only for
+    tickers missing from the batch (skipping known-dead tickers whose
+    previous run also had no price, e.g. delisted symbols)."""
+    result = {}
+    for start in range(0, len(tickers), DOWNLOAD_CHUNK):
+        chunk = tickers[start:start + DOWNLOAD_CHUNK]
+        frame = None
+        try:
+            frame = with_retry(
+                f"download[{start}]",
+                lambda chunk=chunk: yf.download(
+                    chunk, period="1y", auto_adjust=True, group_by="ticker",
+                    threads=False, progress=False),
+                "download_calls")
+        except Exception as exc:
+            print(f"batch download failed for chunk {start}: {str(exc)[:120]}")
+        for ticker in chunk:
+            bars = []
+            if frame is not None and not getattr(frame, "empty", True):
+                try:
+                    sub = frame[ticker] if len(chunk) > 1 else frame
+                    bars = bars_from_frame(sub)
+                except Exception:
+                    bars = []
+            if bars:
+                result[ticker] = bars
+    for ticker in tickers:
+        if ticker in result:
+            continue
+        previous = PREVIOUS.get(ticker) or {}
+        if ticker in PREVIOUS and previous.get("price") is None:
+            result[ticker] = []  # known missing last run; don't hammer Yahoo
+            continue
+        try:
+            history = with_retry(
+                f"history {ticker}",
+                lambda ticker=ticker: yf.Ticker(ticker).history(
+                    period="1y", auto_adjust=True),
+                "history_fallback_calls")
+            result[ticker] = bars_from_frame(history)
+        except Exception as exc:
+            print(f"history fallback failed {ticker}: {str(exc)[:120]}")
+            result[ticker] = []
+    return result
+
+
+def apply_bars(row, bars):
+    """Set price/price_as_of/tech from bars; return True if price present."""
+    if not bars:
+        return False
+    last = bars[-1]
+    row["price"] = last["close"]
+    row["price_as_of"] = str(last["date"])
+    row["data_as_of"] = row["price_as_of"]
+    try:
+        row["tech"] = compute_technicals(bars)
+    except Exception as exc:
+        row["notes"] = (row["notes"] + "；" if row["notes"] else "") + \
+            f"技術指標計算失敗：{str(exc)[:120]}"
+    return row["price"] is not None
+
+
+def apply_stale_fallback(row):
+    """Keep previous run's price/tech when this run could not fetch them.
+    Marks stale + data_as_of so the UI can badge it; never raises."""
+    previous = PREVIOUS.get(row["ticker"]) or {}
+    if row.get("price") is None and previous.get("price") is not None:
+        row["price"] = previous["price"]
+        row["price_as_of"] = previous.get("price_as_of")
+        row["data_as_of"] = previous.get("data_as_of") or previous.get("price_as_of")
+        if row.get("tech") is None:
+            row["tech"] = copy.deepcopy(previous.get("tech"))
+        row["stale"] = True
+        row["notes"] = (row["notes"] + "；" if row["notes"] else "") + \
+            f"行情取得失敗，沿用 {row['data_as_of']} 舊資料"
+    elif row.get("tech") is None and previous.get("tech") is not None:
+        row["tech"] = copy.deepcopy(previous["tech"])
+        row["stale"] = True
+        row["notes"] = (row["notes"] + "；" if row["notes"] else "") + \
+            "技術資料取得失敗，沿用上次技術指標"
+    return row
+
+
+def fetch_info(ticker):
+    """get_info with retry; empty response treated as possibly rate-limited."""
+    def _get():
+        info = yf.Ticker(ticker).get_info() or {}
+        if not info:
+            raise RuntimeError("empty info response (possibly rate limited)")
+        return info
+    return with_retry(f"info {ticker}", _get, "info_calls", attempts=2)
+
+
+def extract_stock_fields(info, ticker, market, curated_name):
+    """Fundamental fields from a get_info dict (the cacheable subset)."""
+    fields = {}
+    notes = []
+    yahoo_name = info.get("longName") or info.get("shortName")
+    fields["name"] = (yahoo_name or curated_name or ticker) if market == "US" else curated_name
+    fields["sector"] = info.get("sector") or info.get("industry")
+    fields["industry"] = info.get("industry")
+    fields["market_cap"] = number_or_none(info.get("marketCap"))
+    fields["currency"] = info.get("currency") or ("TWD" if market == "TW" else "USD")
+    fields["forward_eps"] = number_or_none(info.get("forwardEps"))
+    fields["trailing_eps"] = number_or_none(info.get("trailingEps"))
+    fields["bvps"] = number_or_none(info.get("bookValue"))
+    fields["roe"] = number_or_none(info.get("returnOnEquity"))
+    # Yahoo EBITDA/freeCashflow/totalRevenue are trailing/current values,
+    # not analyst forward estimates; legacy aliases kept for compatibility.
+    fields["trailing_ebitda"] = number_or_none(info.get("ebitda"))
+    fields["trailing_fcf"] = number_or_none(info.get("freeCashflow"))
+    fields["trailing_revenue"] = number_or_none(info.get("totalRevenue"))
+    fields["forward_ebitda"] = fields["trailing_ebitda"]
+    fields["forward_fcf"] = fields["trailing_fcf"]
+    fields["revenue"] = fields["trailing_revenue"]
+    ebit_raw = info.get("ebit")
+    if ebit_raw is None:
+        ebit_raw = info.get("operatingIncome")
+        if ebit_raw is not None:
+            notes.append("EBIT 採 operatingIncome 作為近似值。")
+    fields["trailing_ebit"] = number_or_none(ebit_raw)
+    fields["ebit"] = fields["trailing_ebit"]
+    dividend_raw = info.get("dividendRate")
+    if dividend_raw is None:
+        dividend_raw = info.get("trailingAnnualDividendRate")
+    fields["dividend_rate"] = number_or_none(dividend_raw)
+    shares = info.get("impliedSharesOutstanding") or info.get("sharesOutstanding")
+    fields["diluted_shares"] = number_or_none(shares)
+    if shares is not None and info.get("impliedSharesOutstanding") is None:
+        notes.append("股數採 sharesOutstanding 作為估值分母近似值，非明確稀釋後股數。")
+    cash_raw, debt_raw = info.get("totalCash"), info.get("totalDebt")
+    cash, debt = number_or_none(cash_raw), number_or_none(debt_raw)
+    fields["net_debt"] = debt - cash if (cash is not None and debt is not None) else None
+    if cash is not None and debt_raw is None:
+        notes.append("總負債資料缺失，未計算淨負債")
+    elif debt is not None and cash_raw is None:
+        notes.append("現金資料缺失，未計算淨負債")
+    revenue = fields["trailing_revenue"]
+    fields["fcf_margin_ttm"] = (fields["trailing_fcf"] / revenue
+                                if fields["trailing_fcf"] is not None
+                                and revenue and revenue > 0 else None)
+    fields["fcf_margin"] = fields["fcf_margin_ttm"]
+    ebitda = fields["trailing_ebitda"]
+    fields["net_debt_to_ebitda"] = (fields["net_debt"] / ebitda
+                                    if ebitda and fields["net_debt"] is not None else None)
+    fields["universe_verified"] = is_verified(ticker, info, market)
+    fields["verification_detail"] = (
+        "Yahoo Finance 回傳代號及股票類型相符" if fields["universe_verified"]
+        else "未能確認回傳代號／股票類型；不代表股票代號必然錯誤")
+    fields["_notes"] = "；".join(notes)
+    return fields
+
+
+def fetch_one(row, market, bars=None, defer_valuation=False):
     ticker = row["ticker"]
     curated_name = row.get("display_name") or row.get("name") or ticker
     stock = {
@@ -60,14 +361,17 @@ def fetch_one(row, market, defer_valuation=False):
         "price": None,
         "currency": "TWD" if market == "TW" else "USD",
         "price_as_of": None,
+        "data_as_of": None,
+        "fundamentals_as_of": None,
+        "stale": False,
         "market_cap": None,
         "sector": None,
         "industry": None,
         "forward_eps": None,
         "trailing_eps": None,
-        "forward_ebitda": None,  # legacy compatibility alias; not a forward estimate
-        "forward_fcf": None,     # legacy compatibility alias; not a forward estimate
-        "revenue": None,         # legacy compatibility alias
+        "forward_ebitda": None,
+        "forward_fcf": None,
+        "revenue": None,
         "trailing_ebitda": None,
         "trailing_fcf": None,
         "trailing_revenue": None,
@@ -97,111 +401,50 @@ def fetch_one(row, market, defer_valuation=False):
         "notes": "",
         "tech": None,
     }
-
     try:
-        instrument = yf.Ticker(ticker)
-        try:
-            info = instrument.get_info() or {}
-        except Exception as exc:
-            info = {}
-            stock["notes"] = f"基本資料取得失敗：{str(exc)[:120]}"
+        # Price/tech every run from the batch download.
+        if not apply_bars(stock, bars or []):
+            stock["notes"] = "行情取得失敗（批次下載無資料）"
 
-        try:
-            # 1y adjusted bars drive both the latest price and technicals;
-            # adjusted prices avoid ex-dividend/split jumps distorting MA/RSI.
-            history = instrument.history(period="1y", auto_adjust=True)
-            if history is not None and not history.empty:
-                closes = history["Close"].dropna()
-                if not closes.empty:
-                    stock["price"] = number_or_none(closes.iloc[-1])
-                    stock["price_as_of"] = str(closes.index[-1].date())
-                bars = []
-                for stamp, row_ in history.iterrows():
-                    bar = {"date": stamp.date(),
-                           "open": number_or_none(row_.get("Open")),
-                           "high": number_or_none(row_.get("High")),
-                           "low": number_or_none(row_.get("Low")),
-                           "close": number_or_none(row_.get("Close")),
-                           "volume": number_or_none(row_.get("Volume")) or 0}
-                    if None not in (bar["open"], bar["high"], bar["low"], bar["close"]):
-                        bars.append(bar)
-                try:
-                    stock["tech"] = compute_technicals(bars)
-                except Exception as exc:
-                    stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + f"技術指標計算失敗：{str(exc)[:120]}"
-        except Exception as exc:
-            stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + f"行情取得失敗：{str(exc)[:120]}"
+        # Fundamentals: cache unless due; on fetch failure keep old cache.
+        entry = CACHE.get(ticker)
+        fields = None
+        if entry and not cache_due(ticker):
+            fields = copy.deepcopy(entry["fields"])
+            stock["fundamentals_as_of"] = entry.get("fetched_at")
+            STATS["cache_hits"] += 1
+        else:
+            try:
+                info = fetch_info(ticker)
+                fields = extract_stock_fields(info, ticker, market, curated_name)
+                cache_store(ticker, "stock", fields, FUNDAMENTALS_TTL_DAYS,
+                            initial=entry is None)
+                stock["fundamentals_as_of"] = TODAY.isoformat()
+            except Exception as exc:
+                if entry:
+                    fields = copy.deepcopy(entry["fields"])
+                    stock["fundamentals_as_of"] = entry.get("fetched_at")
+                    stock["stale"] = True
+                    stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + \
+                        f"基本資料更新失敗，沿用 {stock['fundamentals_as_of']} 快取：{str(exc)[:80]}"
+                else:
+                    stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + \
+                        f"基本資料取得失敗：{str(exc)[:120]}"
+        if fields:
+            fund_notes = fields.pop("_notes", "")
+            stock.update({k: fields.get(k) for k in STOCK_FUND_FIELDS})
+            if fund_notes:
+                stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + fund_notes
+            # Market cap moves with price even when fundamentals are cached.
+            if stock["price"] and stock.get("diluted_shares"):
+                stock["market_cap"] = stock["price"] * stock["diluted_shares"]
 
-        yahoo_name = info.get("longName") or info.get("shortName")
-        stock["name"] = (yahoo_name or curated_name or ticker) if market == "US" else curated_name
-        stock["sector"] = info.get("sector") or info.get("industry")
-        stock["industry"] = info.get("industry")
-        stock["market_cap"] = number_or_none(info.get("marketCap"))
-        stock["currency"] = info.get("currency") or stock["currency"]
-        stock["forward_eps"] = number_or_none(info.get("forwardEps"))
-        stock["trailing_eps"] = number_or_none(info.get("trailingEps"))
-        stock["bvps"] = number_or_none(info.get("bookValue"))
-        stock["roe"] = number_or_none(info.get("returnOnEquity"))
-
-        # Yahoo's generic EBITDA and freeCashflow fields are trailing/current
-        # reported values, not necessarily analyst forward estimates. Keep the
-        # legacy field names for compatibility, but disclose the data definition.
-        stock["trailing_ebitda"] = number_or_none(info.get("ebitda"))
-        stock["trailing_fcf"] = number_or_none(info.get("freeCashflow"))
-        stock["trailing_revenue"] = number_or_none(info.get("totalRevenue"))
-        # Backward-compatible aliases; the engine now prefers explicit TTM names.
-        stock["forward_ebitda"] = stock["trailing_ebitda"]
-        stock["forward_fcf"] = stock["trailing_fcf"]
-        stock["revenue"] = stock["trailing_revenue"]
-        # Yahoo Finance's EBIT may be absent; operatingIncome is used as a
-        # clearly disclosed proxy when available.
-        ebit_raw = info.get("ebit")
-        if ebit_raw is None:
-            ebit_raw = info.get("operatingIncome")
-            if ebit_raw is not None:
-                stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + "EBIT 採 operatingIncome 作為近似值。"
-        stock["trailing_ebit"] = number_or_none(ebit_raw)
-        stock["ebit"] = stock["trailing_ebit"]
-        dividend_raw = info.get("dividendRate")
-        if dividend_raw is None:
-            dividend_raw = info.get("trailingAnnualDividendRate")
-        stock["dividend_rate"] = number_or_none(dividend_raw)
-        shares = info.get("impliedSharesOutstanding") or info.get("sharesOutstanding")
-        stock["diluted_shares"] = number_or_none(shares)
-
-        cash_raw, debt_raw = info.get("totalCash"), info.get("totalDebt")
-        cash, debt = number_or_none(cash_raw), number_or_none(debt_raw)
-        # Do not silently turn a missing balance-sheet value into zero.
-        if cash is not None and debt is not None:
-            stock["net_debt"] = debt - cash
-        elif cash is not None and debt_raw is None:
-            stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + "總負債資料缺失，未計算淨負債"
-        elif debt is not None and cash_raw is None:
-            stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + "現金資料缺失，未計算淨負債"
-
-        revenue = stock["trailing_revenue"]
-        if stock["trailing_fcf"] is not None and revenue is not None and revenue > 0:
-            stock["fcf_margin_ttm"] = stock["trailing_fcf"] / revenue
-            stock["fcf_margin"] = stock["fcf_margin_ttm"]
-        ebitda = stock["trailing_ebitda"]
-        if ebitda is not None and ebitda != 0 and stock["net_debt"] is not None:
-            stock["net_debt_to_ebitda"] = stock["net_debt"] / ebitda
-
-        stock["universe_verified"] = is_verified(ticker, info, market)
-        stock["verification_detail"] = (
-            "Yahoo Finance 回傳代號及股票類型相符"
-            if stock["universe_verified"] else
-            "未能確認回傳代號／股票類型；不代表股票代號必然錯誤"
-        )
-
+        apply_stale_fallback(stock)
         if not defer_valuation:
             apply_valuation(stock)
-
         stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + (
             "EBITDA／自由現金流／營收／EBIT 採 Yahoo Finance trailing/current 欄位，非分析師 Forward 預估；DCF 僅將其作為最近可得基期，結果須視為粗略情境估值；股利採年化或近年股利欄位。"
-        )
-        if shares is not None and info.get("impliedSharesOutstanding") is None:
-            stock["notes"] += "股數採 sharesOutstanding 作為估值分母近似值，非明確稀釋後股數。"
+            f"基本面資料日期 {stock['fundamentals_as_of'] or '未提供'}（{FUNDAMENTALS_TTL_DAYS} 天快取輪替更新）。")
         stock["data_period"] = {
             "trailing_ebitda": "Yahoo Finance info.ebitda (trailing/current; not guaranteed forward)",
             "trailing_fcf": "Yahoo Finance info.freeCashflow (trailing/current; not guaranteed forward)",
@@ -213,12 +456,11 @@ def fetch_one(row, market, defer_valuation=False):
         stock["valuation_status"] = "資料取得失敗，暫不提供合理價"
         stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + "資料取得失敗：" + str(exc)[:180]
         stock["valuation_anomalies"] = ["資料取得程序發生例外"]
-
+        apply_stale_fallback(stock)
     return clean_value(stock)
 
 
-
-def fetch_etf(row):
+def fetch_etf(row, bars=None):
     """ETF row: NAV premium/discount, yield, expense ratio, AUM, tech,
     plus top holdings for constituent-weighted valuation. No stock
     DCF/PE fair value is fabricated for an ETF."""
@@ -229,6 +471,9 @@ def fetch_etf(row):
         "price": None,
         "currency": "TWD" if market == "TW" else "USD",
         "price_as_of": None,
+        "data_as_of": None,
+        "fundamentals_as_of": None,
+        "stale": False,
         "sector": f"ETF｜{row['asset_class']}",
         "industry": row["asset_class"],
         "company_type": "ETF",
@@ -258,72 +503,93 @@ def fetch_etf(row):
         "tech": None,
     }
     try:
-        instrument = yf.Ticker(ticker)
+        if not apply_bars(etf, bars or []):
+            etf["notes"] = "行情取得失敗（批次下載無資料）"
+
+        # NAV/yield/AUM daily (36 tickers); failure keeps previous values.
         try:
-            info = instrument.get_info() or {}
+            info = fetch_info(ticker)
         except Exception as exc:
             info = {}
-            etf["notes"] = f"基本資料取得失敗：{str(exc)[:120]}"
-        try:
-            history = instrument.history(period="1y", auto_adjust=True)
-            if history is not None and not history.empty:
-                closes = history["Close"].dropna()
-                if not closes.empty:
-                    etf["price"] = number_or_none(closes.iloc[-1])
-                    etf["price_as_of"] = str(closes.index[-1].date())
-                bars = []
-                for stamp, row_ in history.iterrows():
-                    bar = {"date": stamp.date(),
-                           "open": number_or_none(row_.get("Open")),
-                           "high": number_or_none(row_.get("High")),
-                           "low": number_or_none(row_.get("Low")),
-                           "close": number_or_none(row_.get("Close")),
-                           "volume": number_or_none(row_.get("Volume")) or 0}
-                    if None not in (bar["open"], bar["high"], bar["low"], bar["close"]):
-                        bars.append(bar)
-                try:
-                    etf["tech"] = compute_technicals(bars)
-                except Exception as exc:
-                    etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + f"技術指標計算失敗：{str(exc)[:120]}"
-        except Exception as exc:
-            etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + f"行情取得失敗：{str(exc)[:120]}"
+            previous = PREVIOUS.get(ticker) or {}
+            for key in ("nav", "dividend_yield_pct", "aum", "category",
+                        "universe_verified", "verification_detail"):
+                if previous.get(key) is not None:
+                    etf[key] = previous[key]
+            if previous.get("nav") is not None:
+                etf["stale"] = True
+                etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + \
+                    f"NAV 等資料更新失敗，沿用上次值：{str(exc)[:80]}"
+        if info:
+            etf["nav"] = number_or_none(info.get("navPrice"))
+            yield_raw = number_or_none(info.get("yield"))
+            if yield_raw is not None:
+                etf["dividend_yield_pct"] = round(yield_raw * 100, 2)
+            etf["aum"] = number_or_none(info.get("totalAssets"))
+            etf["category"] = info.get("category")
+            etf["currency"] = info.get("currency") or etf["currency"]
+            verified = (str(info.get("symbol") or "").upper() == ticker.upper()
+                        and str(info.get("quoteType") or "").upper() == "ETF")
+            etf["universe_verified"] = bool(verified)
+            etf["verification_detail"] = (
+                "Yahoo Finance 回傳代號及 ETF 類型相符" if verified
+                else "未能確認回傳代號／ETF 類型；不代表代號必然錯誤")
 
-        etf["nav"] = number_or_none(info.get("navPrice"))
-        if etf["price"] and etf["nav"]:
-            etf["premium_pct"] = round((etf["price"] / etf["nav"] - 1) * 100, 2)
-        yield_raw = number_or_none(info.get("yield"))
-        if yield_raw is not None:
-            etf["dividend_yield_pct"] = round(yield_raw * 100, 2)
-        etf["aum"] = number_or_none(info.get("totalAssets"))
-        etf["category"] = info.get("category")
-        etf["currency"] = info.get("currency") or etf["currency"]
-        verified = (str(info.get("symbol") or "").upper() == ticker.upper()
-                    and str(info.get("quoteType") or "").upper() == "ETF")
-        etf["universe_verified"] = bool(verified)
-        etf["verification_detail"] = (
-            "Yahoo Finance 回傳代號及 ETF 類型相符" if verified
-            else "未能確認回傳代號／ETF 類型；不代表代號必然錯誤")
-
-        # Expense ratio + top holdings via funds_data (best effort).
-        try:
-            funds = instrument.funds_data
-            ops = funds.fund_operations
-            if ops is not None and "Annual Report Expense Ratio" in ops.index:
-                ratio = number_or_none(ops.loc["Annual Report Expense Ratio"].iloc[0])
-                if ratio is not None:
-                    etf["expense_ratio_pct"] = round(ratio * 100, 3)
-            holdings = funds.top_holdings
-            if holdings is not None and not holdings.empty:
-                for symbol, hrow in holdings.iterrows():
-                    weight = number_or_none(hrow.get("Holding Percent"))
-                    if weight:
-                        etf["top_holdings"].append({
-                            "ticker": str(symbol),
-                            "name": str(hrow.get("Name") or symbol),
-                            "weight_pct": round(weight * 100, 2),
-                        })
-        except Exception:
-            pass  # NAV/yield/tech still usable without funds_data
+        # Expense ratio + top holdings: 7-day staggered cache.
+        entry = CACHE.get(ticker)
+        funds_fields = None
+        if entry and entry.get("kind") == "etf_funds" and not cache_due(ticker):
+            funds_fields = copy.deepcopy(entry["fields"])
+            etf["fundamentals_as_of"] = entry.get("fetched_at")
+            STATS["cache_hits"] += 1
+        else:
+            try:
+                def _funds():
+                    instrument = yf.Ticker(ticker)
+                    funds = instrument.funds_data
+                    result = {"expense_ratio_pct": None, "top_holdings": [],
+                              "holdings_fallback": False}
+                    ops = funds.fund_operations
+                    if ops is not None and "Annual Report Expense Ratio" in ops.index:
+                        ratio = number_or_none(
+                            ops.loc["Annual Report Expense Ratio"].iloc[0])
+                        if ratio is not None:
+                            result["expense_ratio_pct"] = round(ratio * 100, 3)
+                    holdings = funds.top_holdings
+                    if holdings is not None and not holdings.empty:
+                        for symbol, hrow in holdings.iterrows():
+                            weight = number_or_none(hrow.get("Holding Percent"))
+                            if weight:
+                                result["top_holdings"].append({
+                                    "ticker": str(symbol),
+                                    "name": str(hrow.get("Name") or symbol),
+                                    "weight_pct": round(weight * 100, 2),
+                                })
+                    return result
+                funds_fields = with_retry(f"funds {ticker}", _funds, "funds_calls",
+                                          attempts=2)
+                if funds_fields["top_holdings"] or funds_fields["expense_ratio_pct"] is not None:
+                    cache_store(ticker, "etf_funds", funds_fields,
+                                ETF_FUNDS_TTL_DAYS, initial=entry is None)
+                    etf["fundamentals_as_of"] = TODAY.isoformat()
+                elif not entry:
+                    # Cache the empty result briefly so bond/commodity ETFs
+                    # Yahoo has no funds_data for are not refetched every run.
+                    cache_store(ticker, "etf_funds", funds_fields, 2)
+                    etf["fundamentals_as_of"] = TODAY.isoformat()
+                elif entry:
+                    funds_fields = copy.deepcopy(entry["fields"])
+                    etf["fundamentals_as_of"] = entry.get("fetched_at")
+            except Exception:
+                if entry:
+                    funds_fields = copy.deepcopy(entry["fields"])
+                    etf["fundamentals_as_of"] = entry.get("fetched_at")
+                    etf["stale"] = True
+        if funds_fields:
+            etf["expense_ratio_pct"] = funds_fields.get("expense_ratio_pct")
+            etf["top_holdings"] = funds_fields.get("top_holdings") or []
+            if funds_fields.get("holdings_fallback"):
+                etf["holdings_fallback"] = True
         if not etf["top_holdings"] and ticker in ETF_FALLBACK_HOLDINGS:
             etf["top_holdings"] = [
                 {"ticker": sym, "name": sym, "weight_pct": w}
@@ -333,13 +599,20 @@ def fetch_etf(row):
             etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + (
                 "Yahoo 無此 ETF 成分股資料，權重採舊站設定備援，可能過時")
 
+        apply_stale_fallback(etf)
+        if etf["price"] and etf["nav"]:
+            etf["premium_pct"] = round((etf["price"] / etf["nav"] - 1) * 100, 2)
         etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + (
             "ETF 不適用個股 DCF/PE 合理價；NAV 為 Yahoo Finance navPrice，"
-            "可能落後市價一日，大漲跌日折溢價會失真，請以發行商公告淨值為準。")
+            "可能落後市價一日，大漲跌日折溢價會失真，請以發行商公告淨值為準。"
+            f"費用率／成分股資料日期 {etf['fundamentals_as_of'] or '未提供'}（{ETF_FUNDS_TTL_DAYS} 天快取輪替更新）。")
     except Exception as exc:
         etf["valuation_status"] = "ETF 資料取得失敗"
         etf["notes"] = (etf["notes"] + "；" if etf["notes"] else "") + "資料取得失敗：" + str(exc)[:180]
         etf["valuation_anomalies"] = ["資料取得程序發生例外"]
+        apply_stale_fallback(etf)
+        if etf["price"] and etf["nav"]:
+            etf["premium_pct"] = round((etf["price"] / etf["nav"] - 1) * 100, 2)
     return clean_value(etf)
 
 
@@ -552,11 +825,18 @@ def update_history(markets):
 
 
 def main():
+    started = time.time()
+    load_previous()
     universe = get_universe()
+    etf_universe = get_etf_universe()
+    all_tickers = ([row["ticker"] for rows in universe.values() for row in rows]
+                   + [row["ticker"] for row in etf_universe])
+    bars_by_ticker = download_bars(all_tickers)
     markets = {"TW": [], "US": []}
     for market, rows in universe.items():
         for row in rows:
-            stock = fetch_one(row, market, defer_valuation=True)
+            stock = fetch_one(row, market, bars=bars_by_ticker.get(row["ticker"]),
+                              defer_valuation=True)
             markets[market].append(stock)
     peers = peer_medians(markets)
     for market, rows in markets.items():
@@ -565,22 +845,36 @@ def main():
                 apply_valuation(stock, peer_for(stock, peers))
             print(f"{market} {stock['ticker']}: {stock['valuation_status']}")
 
-    etfs = [fetch_etf(row) for row in get_etf_universe()]
+    etfs = [fetch_etf(row, bars=bars_by_ticker.get(row["ticker"]))
+            for row in etf_universe]
     apply_etf_valuation(etfs, markets)
     for etf in etfs:
         print(f"ETF {etf['ticker']}: {etf['valuation_status']}")
     markets["ETF"] = etfs
 
     accuracy = update_history(markets)
+    all_rows = [row for rows in markets.values() for row in rows]
+    refresh_stats = {
+        **STATS,
+        "tickers": len(all_rows),
+        "priced": sum(1 for r in all_rows if r.get("price") is not None),
+        "with_tech": sum(1 for r in all_rows if r.get("tech")),
+        "stale": sum(1 for r in all_rows if r.get("stale")),
+        "runtime_sec": round(time.time() - started, 1),
+    }
     payload = {
-        "schema_version": 6,
+        "schema_version": 7,
         "accuracy": accuracy,
+        "refresh_stats": refresh_stats,
+        # Persisted cache: workflow already commits/deploys latest.json.
+        "fundamentals_cache": {t: CACHE[t] for t in all_tickers if t in CACHE},
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "warning": (
             "股票池為候選觀察清單，非每日即時市值排名；行情可能延遲或缺漏。"
             "估值為模型推算；trailing_* 為近四季/目前回報值，非 Forward 預估。legacy forward_ebitda/forward_fcf 欄位僅為相容別名，請勿解讀為預估值；需自行核對，不構成投資建議。"
             "技術分析（tech）以近一年還原日 K 計算（MA/MACD/KD/支撐壓力），僅供參考。"
-            "ETF（markets.ETF）股票型以即時成分股權重×成分股估值漲跌空間計算加權估值，債券／商品型僅看 NAV 折溢價（Yahoo navPrice 可能落後一日）。"
+            "ETF（markets.ETF）股票型以成分股權重×成分股估值漲跌空間計算加權估值，債券／商品型僅看 NAV 折溢價（Yahoo navPrice 可能落後一日）。"
+            "防限流：K線批次下載、基本面5天快取輪替（fundamentals_as_of）、ETF費用率/成分股7天快取；抓取失敗沿用舊值並標記 stale 與 data_as_of。"
         ),
         "markets": markets,
     }
@@ -590,6 +884,7 @@ def main():
     temporary.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     temporary.replace(OUTPUT)
     print("updated", {market: len(rows) for market, rows in markets.items()})
+    print("refresh_stats", refresh_stats)
 
 
 if __name__ == "__main__":

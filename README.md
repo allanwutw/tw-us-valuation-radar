@@ -11,6 +11,31 @@ https://allanwutw.github.io/tw-us-valuation-radar/
 - 前端為單一靜態頁 `index.html`，直接讀取 `data/latest.json`，手機友善。
 - 不再使用 Render / Flask 後端。
 
+## 防 Yahoo 限流（429）
+
+186 檔每天更新 2 次，`refresh_data.py` 採以下設計降低被 Yahoo 阻擋、
+或單檔失敗拖垮整批更新的風險（不需改 workflow）：
+
+- K 線批次下載：`yf.download` 每 50 檔一批（共 4 批）抓近一年還原日 K，
+  只有批次缺漏的檔位才逐檔 `history` 補抓；上次就無行情的檔位
+  （如已下市代號）不重複補抓。
+- 基本面快取：個股 EPS／股數／產業等慢變欄位快取在 `data/latest.json`
+  的 `fundamentals_cache`（workflow 本來就會 commit／部署此檔），
+  TTL 5 天且到期日以代號雜湊分散，每天只輪替更新約 1/5 個股；
+  市值以當日價格 × 快取股數重算。ETF 費用率／成分股快取 7 天，
+  NAV／殖利率仍每日更新。前端備註標示 `fundamentals_as_of` 資料日期。
+- 重試退避：429／逾時／連線等暫時性錯誤最多重試 3 次，
+  指數退避＋隨機抖動；非暫時性錯誤不重試。
+- 失敗沿用舊值：單檔抓取仍失敗時沿用上次價格／技術指標／基本面，
+  標記 `stale` 與 `data_as_of`，前端列表顯示「舊資料」徽章，
+  不讓少數檔位失敗使整批更新中斷。
+- 驗證門檻：`validate_data.py` 改為覆蓋率門檻（有價格 ≥90%、
+  有技術資料 ≥85%）並回報 stale 檔數，大範圍損壞才擋部署。
+- 每批統計寫入 `refresh_stats`（下載／info／funds 呼叫數、重試、
+  快取命中、覆蓋、stale、耗時）。2026-12-17 本機全量驗證：
+  批次下載 4 次、info 36 次（僅 ETF NAV 等）、快取命中 179 檔、
+  有價格與技術資料 184/186、stale 0、耗時約 59 秒。
+
 ## 估值模型
 
 合理價為適用模型的中位數（Bear / Base / Bull 三情境），依公司類型選模型

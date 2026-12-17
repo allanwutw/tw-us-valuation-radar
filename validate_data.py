@@ -49,4 +49,24 @@ for row in markets.get("ETF", []):
     if row["asset_class"] in ("債券", "商品（黃金）") and row.get("fair_value") is not None:
         raise SystemExit(f"ERROR: bond/commodity ETF {row['ticker']} must not carry a fair value")
 
+# Coverage thresholds instead of all-or-nothing: a few tickers failing
+# (Yahoo rate limit / delisted) must not block deployment, since refresh
+# keeps their previous values marked stale. Fail only on broad breakage.
+all_rows = [row for rows in markets.values() for row in rows]
+total = len(all_rows)
+priced = sum(1 for row in all_rows if row.get("price") is not None)
+with_tech = sum(1 for row in all_rows if row.get("tech"))
+stale = sum(1 for row in all_rows if row.get("stale"))
+for row in all_rows:
+    if "stale" in row and not isinstance(row["stale"], bool):
+        raise SystemExit(f"ERROR: {row['ticker']} stale must be boolean")
+    if row.get("stale") and not row.get("data_as_of"):
+        raise SystemExit(f"ERROR: {row['ticker']} stale without data_as_of")
+print(f"coverage: priced {priced}/{total} ({priced / total:.1%}), "
+      f"tech {with_tech}/{total} ({with_tech / total:.1%}), stale {stale}")
+if priced / total < 0.90:
+    raise SystemExit(f"ERROR: priced coverage {priced}/{total} below 90%")
+if with_tech / total < 0.85:
+    raise SystemExit(f"ERROR: tech coverage {with_tech}/{total} below 85%")
+
 print("DATA VALIDATION PASSED: TW 50 + US 100 stocks + 36 ETFs")
