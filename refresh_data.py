@@ -8,6 +8,7 @@ import yfinance as yf
 
 from universe import get_universe
 from valuation_engine import run_valuation, assumptions_for, classify_company_type
+from technicals import compute_technicals
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -94,6 +95,7 @@ def fetch_one(row, market, defer_valuation=False):
         "verification_detail": "尚未取得可核對的 Yahoo Finance 股票識別資料",
         "source": "Yahoo Finance via yfinance",
         "notes": "",
+        "tech": None,
     }
 
     try:
@@ -105,12 +107,28 @@ def fetch_one(row, market, defer_valuation=False):
             stock["notes"] = f"基本資料取得失敗：{str(exc)[:120]}"
 
         try:
-            history = instrument.history(period="5d", auto_adjust=False)
+            # 1y adjusted bars drive both the latest price and technicals;
+            # adjusted prices avoid ex-dividend/split jumps distorting MA/RSI.
+            history = instrument.history(period="1y", auto_adjust=True)
             if history is not None and not history.empty:
                 closes = history["Close"].dropna()
                 if not closes.empty:
                     stock["price"] = number_or_none(closes.iloc[-1])
                     stock["price_as_of"] = str(closes.index[-1].date())
+                bars = []
+                for stamp, row_ in history.iterrows():
+                    bar = {"date": stamp.date(),
+                           "open": number_or_none(row_.get("Open")),
+                           "high": number_or_none(row_.get("High")),
+                           "low": number_or_none(row_.get("Low")),
+                           "close": number_or_none(row_.get("Close")),
+                           "volume": number_or_none(row_.get("Volume")) or 0}
+                    if None not in (bar["open"], bar["high"], bar["low"], bar["close"]):
+                        bars.append(bar)
+                try:
+                    stock["tech"] = compute_technicals(bars)
+                except Exception as exc:
+                    stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + f"技術指標計算失敗：{str(exc)[:120]}"
         except Exception as exc:
             stock["notes"] = (stock["notes"] + "；" if stock["notes"] else "") + f"行情取得失敗：{str(exc)[:120]}"
 
@@ -382,17 +400,20 @@ def main():
 
     accuracy = update_history(markets)
     payload = {
-        "schema_version": 4,
+        "schema_version": 5,
         "accuracy": accuracy,
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "warning": (
             "股票池為候選觀察清單，非每日即時市值排名；行情可能延遲或缺漏。"
             "估值為模型推算；trailing_* 為近四季/目前回報值，非 Forward 預估。legacy forward_ebitda/forward_fcf 欄位僅為相容別名，請勿解讀為預估值；需自行核對，不構成投資建議。"
+            "技術分析（tech）以近一年還原日 K 計算（MA/RSI/MACD/KD/支撐壓力），僅供參考。"
         ),
         "markets": markets,
     }
     temporary = OUTPUT.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    # Compact separators: tech series for 150 tickers would otherwise
+    # bloat latest.json for mobile/GitHub Pages.
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     temporary.replace(OUTPUT)
     print("updated", {market: len(rows) for market, rows in markets.items()})
 

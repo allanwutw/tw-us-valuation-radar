@@ -32,5 +32,13 @@ for market, count in expected.items():
         for key, value in row.items():
             if isinstance(value, float) and not math.isfinite(value):
                 raise SystemExit(f"ERROR: {row['ticker']} has non-finite {key}")
+        tech = row.get("tech")
+        if tech is not None:
+            series = tech.get("s") or {}
+            lengths = {len(series.get(k) or []) for k in ("d", "o", "h", "l", "c", "v")}
+            if len(lengths) != 1 or lengths == {0}:
+                raise SystemExit(f"ERROR: {row['ticker']} tech series malformed")
+            if tech.get("trend") not in ("bullish", "bearish", "neutral"):
+                raise SystemExit(f"ERROR: {row['ticker']} tech trend invalid")
 
 print("DATA VALIDATION PASSED: TW 50 + US 100 = 150 stocks")
