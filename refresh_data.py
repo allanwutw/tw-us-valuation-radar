@@ -13,6 +13,7 @@ Actions uses shared IPs):
 - A ticker that still fails keeps the previous run's values, marked
   stale with data_as_of, instead of failing the whole refresh.
 """
+import base64
 import copy
 import hashlib
 import json
@@ -1460,8 +1461,35 @@ def update_history(markets):
             "horizons": horizons}
 
 
+
+def materialize_pwa_icons():
+    """Decode PWA icons to real PNG bytes before Pages deploy.
+
+    The icons are stored in the repo as base64 text (the GitHub
+    connector snapshot push only carries UTF-8 files), so the
+    deployed icon-*.png were text, not PNGs, and Chrome refused
+    PWA installation. The workflow runs this script before copying
+    icons into site/, and only commits data/*.json, so rewriting
+    the icons here fixes the deployed files on every run while the
+    repo keeps the base64 form.
+    """
+    for name in ("icon-192.png", "icon-512.png"):
+        path = Path(__file__).with_name(name)
+        try:
+            raw = path.read_bytes()
+            if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+                continue
+            decoded = base64.b64decode(raw.strip(), validate=True)
+            if decoded.startswith(b"\x89PNG\r\n\x1a\n"):
+                path.write_bytes(decoded)
+                print(f"materialized {name}: {len(decoded)} bytes PNG")
+        except Exception as exc:
+            print(f"icon materialize skipped for {name}: {exc}")
+
+
 def main():
     started = time.time()
+    materialize_pwa_icons()
     load_previous()
     universe = get_universe()
     etf_universe = get_etf_universe()
