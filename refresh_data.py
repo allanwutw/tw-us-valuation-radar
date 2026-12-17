@@ -75,14 +75,15 @@ ETF_FUNDS_FIELDS = ("expense_ratio_pct", "top_holdings", "constituent_weights",
 MONEYDJ_MAX_HOLDINGS = 2000
 ETF_DISPLAY_HOLDINGS = 20
 HOLDINGS_POOL_VERSION = 2
-# Hidden pool: per equity ETF, its top-20 non-radar constituents are
+# Hidden pool: per equity ETF, its top-30 non-radar constituents are
 # candidates; candidates are ranked by aggregate weight across ETFs
-# and capped globally. Measured 2026-12-17: union of candidates is
-# 241 tickers; cap 150 captures most of the coverage gain (e.g. XLE
-# +49.6pp of +50.4pp possible, 0056 +19.9 of +22.0) while bounding
-# steady-state fundamentals refresh to ~150/7 ≈ 21 info calls/day.
-HIDDEN_POOL_CAP = 150
-HIDDEN_PER_ETF = 20
+# and capped globally. Measured 2026-12-17 (full-pool run): union is
+# 316 tickers, 240 valued; average ETF coverage cap150 71.3% /
+# cap200 72.4% / cap250 73.4% / cap316 73.9%. Cap 320 keeps the
+# whole top-30 union (headroom for drift) at ~320/7 ≈ 46 info
+# calls/day steady-state fundamentals rotation.
+HIDDEN_POOL_CAP = 320
+HIDDEN_PER_ETF = 30
 HIDDEN_FUND_TTL_DAYS = 7
 RADAR_TICKERS = {row["ticker"].upper()
                  for rows in get_universe().values() for row in rows}
