@@ -152,8 +152,10 @@ ETF 不適用個股 DCF/PE 合理價，評估方式依資產類別：
   以 MoneyDJ 全部成分股計算 ETF 間重疊度（共同成分權重取小加總）、
   合併產業曝險與前 20 大成分股曝險。選擇與權重僅存瀏覽器
   localStorage，不上傳、不寫入公開 repo。
-- PWA：`manifest.webmanifest`＋`sw.js`（stale-while-revalidate 快取
-  shell 與 `data/latest.json`）＋192/512 圖示，Android Chrome 可安裝
+- PWA：`manifest.webmanifest`＋`sw.js`（`data/*.json` network-first、
+  離線才用快取，避免舊資料蓋住新部署；shell cache-first＋背景更新，
+  改 shell 時須 bump `sw.js` 的 `CACHE` 版本）＋192/512 圖示，
+  Android Chrome 可安裝
   到主畫面、全螢幕開啟。相對路徑設計，GitHub Pages 子路徑可用；
   部署需 workflow 將 manifest/sw.js/icon-*.png 複製到 site/（見下）。
 - 晨報串接：每日晨報與週日週整理會讀本 repo `data/latest.json`
