@@ -17,7 +17,7 @@
     .topbar{padding:30px 0 22px;display:flex;align-items:flex-start;justify-content:space-between;gap:20px}.brand{display:flex;gap:14px;align-items:center}.brandmark{width:48px;height:48px;border:1px solid #3b5a82;border-radius:15px;background:linear-gradient(145deg,#1d3c63,#10213a);display:grid;place-items:center;color:var(--cyan);font-size:24px;box-shadow:var(--shadow)}
     h1{font-size:clamp(25px,3.2vw,34px);letter-spacing:-.6px;line-height:1.2;margin:0}.eyebrow{font-size:12px;letter-spacing:2px;color:var(--cyan);font-weight:800;margin-bottom:5px}.subtitle{color:var(--muted);font-size:14px;margin-top:7px}.updated{text-align:right;color:var(--muted);font-size:13px;padding-top:7px}.updated strong{display:block;color:var(--text);font-size:14px;font-weight:650;margin-top:4px}
     .notice{display:none;border:1px solid #7b6031;background:#332a1c;color:#f4d69b;padding:12px 15px;border-radius:12px;font-size:14px;margin-bottom:17px}.notice.show{display:block}
-    .methodnote{display:none;border:1px solid #7b6031;background:#2a2317;border-radius:12px;margin:0 0 17px;text-align:left}.methodnote.show{display:block}.methodnote summary{cursor:pointer;color:#f4d69b;font-size:14px;font-weight:700;padding:12px 15px;list-style-position:inside}.methodnote .notice{border:0;background:transparent;margin:0;padding:0 15px 14px}
+    .methodnote{display:block;border:1px solid #7b6031;background:#2a2317;border-radius:12px;margin:0 0 17px;text-align:left}.methodnote.show{display:block}.methodnote summary{cursor:pointer;color:#f4d69b;font-size:14px;font-weight:700;padding:12px 15px;list-style-position:inside}.methodnote .stats{margin:0 15px 12px}.methodnote #accuracyBar{margin:0 15px 12px}.methodnote .notice{border:0;background:transparent;margin:0;padding:0 15px 14px}
     .subbar{display:none;align-items:center;gap:8px;flex-wrap:wrap;margin:-8px 0 18px}.subbar.show{display:flex}.subtab{background:transparent;border:1px solid var(--line);color:var(--muted);padding:7px 14px;border-radius:99px;font-weight:750;font-size:14px}.subtab.active{background:#1a3457;border-color:#426da5;color:#dceaff}.subtab .count{font-size:12px;color:var(--muted);margin-left:5px}.subtab.active .count{color:#a9caff}.marketbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 18px}.tab{background:transparent;border:1px solid var(--line);color:var(--muted);padding:10px 16px;border-radius:10px;font-weight:750;font-size:15px}.tab.active{background:#1a3457;border-color:#426da5;color:#dceaff}.tab .count{font-size:12px;color:var(--muted);margin-left:5px}.tab.active .count{color:#a9caff}.spacer{flex:1}.ghost,.primary{border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:#142239;color:var(--text);font-weight:700;font-size:15px}.primary{background:#2865ae;border-color:#3678c8;color:white}.ghost:disabled,.primary:disabled{opacity:.5;cursor:wait}
     .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 18px}.stat{border:1px solid var(--line);background:linear-gradient(145deg,#142239,#101a2b);border-radius:15px;padding:18px;min-width:0}.stat-label{font-size:13px;color:var(--muted);display:flex;justify-content:space-between;gap:8px}.stat-value{font-size:28px;font-weight:800;letter-spacing:-.6px;margin-top:7px;font-variant-numeric:tabular-nums}.stat-foot{font-size:12px;color:var(--muted);margin-top:3px}
     .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:14px;border:1px solid var(--line);background:#101a2b;border-radius:14px}.search{flex:1;min-width:220px}.search input{width:100%;background:#0b1525;border:1px solid #2b3b54;color:var(--text);border-radius:9px;padding:11px 13px;outline:none;font-size:15px}.search input:focus,select:focus{border-color:#5d91d2;box-shadow:0 0 0 3px #5d91d222}.toolbar select{background:#0b1525;border:1px solid #2b3b54;color:var(--text);padding:11px 12px;border-radius:9px;outline:none;font-size:15px}.toolbar .hint{font-size:12px;color:var(--muted);padding:0 4px}
@@ -68,13 +68,6 @@
       <button class="subtab" id="etfOrderReset" title="清除自訂排序，恢復預設分組排序（X系列類股ETF排在一起）">↺ 重設ETF排序</button>
       <span class="hint" style="font-size:12px;color:var(--muted)">操作欄 ↑↓ 可自由移動排列（僅存本機）</span>
     </nav>
-    <section class="stats" aria-label="市場摘要">
-      <div class="stat"><div class="stat-label">目前清單股票數 <span>UNIVERSE</span></div><div class="stat-value" id="statTotal">—</div><div class="stat-foot" id="statTotalFoot">目前市場</div></div>
-      <div class="stat"><div class="stat-label" id="statValuedLabel">有合理價的股票 <span>VALUED</span></div><div class="stat-value" id="statValued">—</div><div class="stat-foot" id="statValuedFoot">至少三種適用估值方法且未被抑制</div></div>
-      <div class="stat"><div class="stat-label">平均估值信心度 <span>CONFIDENCE</span></div><div class="stat-value" id="statConfidence">—</div><div class="stat-foot">模型完整度與品質的綜合指標</div></div>
-      <div class="stat"><div class="stat-label">需要留意 <span>REVIEW</span></div><div class="stat-value" id="statReview">—</div><div class="stat-foot">資料／估值診斷或名單尚未驗證</div></div>
-    </section>
-    <div class="notice" id="accuracyBar"></div>
     <section class="toolbar" aria-label="股票搜尋與排序">
       <label class="search"><input id="search" type="search" placeholder="搜尋股票名稱、代號或產業…" autocomplete="off"></label>
       <select id="statusFilter" aria-label="估值狀態"><option value="all">全部估值狀態</option><option value="valued">已有合理價</option><option value="missing">暫無合理價</option><option value="review">需留意</option></select>
@@ -89,7 +82,15 @@
     <section id="comparePanel"></section>
     <main class="grid" id="stockGrid"><div class="loading">正在載入最新估值資料…</div></main>
     <footer class="foot">
-      <details class="methodnote" id="methodNote"><summary>說明與功能細節（方法、資料限制與免責）</summary><div class="notice" id="globalNotice"></div></details>
+      <details class="methodnote" id="methodNote"><summary>統計摘要、說明與功能細節（方法、資料限制與免責）</summary>
+      <section class="stats" aria-label="市場摘要">
+      <div class="stat"><div class="stat-label">目前清單股票數 <span>UNIVERSE</span></div><div class="stat-value" id="statTotal">—</div><div class="stat-foot" id="statTotalFoot">目前市場</div></div>
+      <div class="stat"><div class="stat-label" id="statValuedLabel">有合理價的股票 <span>VALUED</span></div><div class="stat-value" id="statValued">—</div><div class="stat-foot" id="statValuedFoot">至少三種適用估值方法且未被抑制</div></div>
+      <div class="stat"><div class="stat-label">平均估值信心度 <span>CONFIDENCE</span></div><div class="stat-value" id="statConfidence">—</div><div class="stat-foot">模型完整度與品質的綜合指標</div></div>
+      <div class="stat"><div class="stat-label">需要留意 <span>REVIEW</span></div><div class="stat-value" id="statReview">—</div><div class="stat-foot">資料／估值診斷或名單尚未驗證</div></div>
+    </section>
+      <div class="notice" id="accuracyBar"></div>
+      <div class="notice" id="globalNotice"></div></details>
       資料來源：Yahoo Finance（yfinance）及本專案估值模型。候選股票池非每日即時市值排名。<br>估值結果為模型推算，不構成投資建議，亦不保證未來報酬。請自行核對財報、股價及模型假設。
     </footer>
   </div>
