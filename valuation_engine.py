@@ -331,17 +331,40 @@ def classify_company_type(f):
     return "general"
 
 
+def _is_growth_quality(f, company_type=None):
+    """Growth type, or a general company with durable high ROE. These are
+    the names for which dividend/no-growth cash anchors systematically
+    understate value and own-history/peer multiples deserve more weight."""
+    company_type = company_type or classify_company_type(f)
+    if company_type == "growth":
+        return True
+    roe = f.get("roe")
+    return company_type == "general" and finite_number(roe) and roe >= 0.15
+
+
 def _normalized_eps(f):
-    """Through-cycle EPS. Cyclicals: haircut the lower of forward/trailing
-    so peak-cycle earnings are not capitalised at a normal multiple.
-    Others: cap forward EPS at trailing x1.3 (forecast-spike guard)."""
+    """Tiered EPS normalisation. Cyclicals keep the strict through-cycle
+    haircut. Non-cyclical growth gets a gentler forward-EPS cap (x1.6),
+    general x1.45, financial/utility x1.3: a single x1.3 cap (x1.1 on a
+    spike) systematically compressed legitimate growth earnings."""
     forward, trailing = f.get("forward_eps"), f.get("trailing_eps")
-    if classify_company_type(f) == "cyclical":
+    company_type = classify_company_type(f)
+    if company_type == "cyclical":
         vals = [v for v in (forward, trailing) if safe_positive(v)]
         return min(vals) * 0.75 if vals else None
     if safe_positive(forward) and safe_positive(trailing):
-        cap = 1.1 if forward / trailing > 1.6 else 1.3
-        return min(forward, trailing * cap)
+        if _is_growth_quality(f, company_type):
+            cap, blend = 1.6, 0.75
+        elif company_type == "general":
+            cap, blend = 1.45, 0.85
+        else:
+            cap, blend = 1.3, 1.0
+        # Move part-way from trailing toward capped forward EPS, rather
+        # than capitalising the full forecast jump at once.
+        capped = min(forward, trailing * cap)
+        if capped > trailing:
+            return trailing + (capped - trailing) * blend
+        return capped
     return forward if safe_positive(forward) else trailing
 
 
@@ -493,11 +516,15 @@ def _scenario_values(f, a, scenario):
     return v
 
 
-def _aggregate_models(model_values, f, a):
-    # Median of the eligible models. A weighted mean let one extreme model
-    # (e.g. a sales multiple at 10x price) pull the fair value far away even
-    # after down-weighting; the median cannot be moved by a single outlier.
+def _aggregate_models(model_values, f, a, forced_names=None):
+    # Weighted median of the eligible models. A weighted mean let one
+    # extreme model drag fair value; the median cannot be moved by a
+    # single outlier. Growth/quality names give own-history PE and peer-
+    # calibrated PE/EV-EBITDA more representativeness, and exclude
+    # DDM/EPV/FCF-yield/Hist-PB anchors that mechanically understate
+    # low-dividend, high-ROE compounders.
     company_type = classify_company_type(f)
+    growth_quality = _is_growth_quality(f, company_type)
     if company_type == "financial":
         names = ("PE", "PB", "DDM_Multistage", "Residual_Income",
                  "Hist_PE", "Hist_PB")
@@ -506,7 +533,9 @@ def _aggregate_models(model_values, f, a):
     elif company_type == "utility_dividend":
         names = ("DDM_Multistage", "PE", "EV_EBITDA", "DCF_Growth_Exit_5Y",
                  "Hist_PE", "Hist_PB")
-    else:  # growth / general
+    elif growth_quality:
+        names = ("PE", "EV_EBITDA", "DCF_Growth_Exit_5Y", "Hist_PE")
+    else:  # general
         names = ("PE", "EV_EBITDA", "DCF_Growth_Exit_5Y", "DDM_Multistage",
                  "Hist_PE", "Hist_PB")
     price = f.get("price")
@@ -514,31 +543,52 @@ def _aggregate_models(model_values, f, a):
         value = model_values.get(name)
         if not safe_positive(value):
             return False
-        # Model-level suppression: a single model landing >2.5x or <0.4x
-        # price (e.g. own-history PE after EPS has grown far beyond the
-        # historical base) must not shift the median.
-        if safe_positive(price) and not (0.4 <= value / price <= 2.5):
+        # Model-level suppression: a single model landing far from price
+        # must not shift the median. Own-history PE for growth/quality
+        # gets a wider upper bound (its whole point is capturing a
+        # durable premium); the final fair-value suppression still guards
+        # the aggregate.
+        hi = 3.0 if (name == "Hist_PE" and growth_quality) else 2.5
+        if safe_positive(price) and not (0.4 <= value / price <= hi):
             return False
         return True
-    used = [name for name in names if _usable(name)]
-    if len(used) < 3:
-        # Conservative cash anchors only supplement, never drag the median
-        # of a growth company that already has three primary models.
-        for extra in ("EPV", "FCF_Yield"):
-            if extra not in used and _usable(extra):
-                used.append(extra)
-            if len(used) >= 3:
-                break
-    vals = sorted(model_values[name] for name in used)
-    if not vals:
+    if forced_names is not None:
+        # Scenario consistency: bear/bull reuse the exact base model set.
+        used = [name for name in forced_names
+                if safe_positive(model_values.get(name))]
+    else:
+        used = [name for name in names if _usable(name)]
+        if len(used) < 3:
+            # Conservative cash anchors only supplement names lacking
+            # three primary models; for growth/quality they carry half
+            # weight (see _weight) so they cannot drag the median.
+            for extra in ("EPV", "FCF_Yield"):
+                if extra not in used and _usable(extra):
+                    used.append(extra)
+                if len(used) >= 3:
+                    break
+    if not used:
         return None, None, [], False, []
-    n = len(vals)
-    median = vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2
-    raw = sum(vals) / n
-    outlier = n >= 2 and vals[-1] / vals[0] > 3.0
-    pairs = [(model_values[name], 1.0) for name in used]
+    def _weight(name):
+        if growth_quality:
+            return {"Hist_PE": 2.0, "PE": 1.5, "EV_EBITDA": 1.5,
+                    "EPV": 0.5, "FCF_Yield": 0.5}.get(name, 1.0)
+        if company_type == "general":
+            return {"Hist_PE": 1.5, "PE": 1.25, "EV_EBITDA": 1.25}.get(name, 1.0)
+        return 1.0
+    pairs = sorted((model_values[name], _weight(name)) for name in used)
+    total_weight = sum(w for _, w in pairs)
+    cumulative = 0.0
+    median = pairs[-1][0]
+    for value, weight in pairs:
+        cumulative += weight
+        if cumulative >= total_weight / 2:
+            median = value
+            break
+    vals = [v for v, _ in pairs]
+    raw = sum(vals) / len(vals)
+    outlier = len(vals) >= 2 and vals[-1] / vals[0] > 3.0
     return median, raw, pairs, outlier, used
-
 
 def run_valuation(f, assumptions):
     f = sanitize_financial_inputs(f)
@@ -546,8 +596,16 @@ def run_valuation(f, assumptions):
     bear_values = _scenario_values(f, assumptions, "bear")
     bull_values = _scenario_values(f, assumptions, "bull")
     base, raw_base, used_pairs, had_outlier, used_names = _aggregate_models(base_values, f, assumptions)
-    bear, _, _, bear_outlier, _ = _aggregate_models(bear_values, f, assumptions)
-    bull, _, _, bull_outlier, _ = _aggregate_models(bull_values, f, assumptions)
+    bear, _, _, bear_outlier, _ = _aggregate_models(
+        bear_values, f, assumptions, forced_names=used_names)
+    bull, _, _, bull_outlier, _ = _aggregate_models(
+        bull_values, f, assumptions, forced_names=used_names)
+    # Enforce scenario monotonicity on the same model set.
+    if safe_positive(base):
+        if safe_positive(bear):
+            bear = min(bear, base)
+        if safe_positive(bull):
+            bull = max(bull, base)
 
     issues = data_quality_check(f)
     if had_outlier:
@@ -706,25 +764,36 @@ def assumptions_for(industry, sector=None, peer=None, company_type=None, beta=No
                       wacc=round(wacc, 4), wacc_bear=round(wacc + 0.01, 4),
                       wacc_bull=round(max(wacc - 0.01, 0.06), 4))
     peer = peer or {}
+    # Peer calibration: growth names lean more on peer medians and may
+    # rise further above the default (quality premium), still inside
+    # absolute caps so calibration cannot reintroduce extremes. This is
+    # peer-market calibration, not anchoring to the stock's own price.
     if company_type == "financial":
         pe_floor, pe_cap, ev_floor, ev_cap = 7, 16, 6, 14
+        peer_weight, rel_cap = 0.5, 1.45
     elif company_type == "cyclical":
         pe_floor, pe_cap, ev_floor, ev_cap = 6, 12, 5, 10
+        peer_weight, rel_cap = 0.5, 1.45
+    elif company_type == "growth":
+        pe_floor, pe_cap, ev_floor, ev_cap = 8, 36, 6, 24
+        peer_weight, rel_cap = 0.65, 1.8
     else:
-        pe_floor, pe_cap, ev_floor, ev_cap = 8, 28, 6, 20
+        pe_floor, pe_cap, ev_floor, ev_cap = 8, 30, 6, 22
+        peer_weight, rel_cap = 0.6, 1.65
     if safe_positive(peer.get("pe_median")):
-        blended = clamp(0.5 * common["pe_base"] + 0.5 * peer["pe_median"],
+        blended = clamp((1 - peer_weight) * common["pe_base"]
+                        + peer_weight * peer["pe_median"],
                         max(pe_floor, common["pe_base"] * 0.85),
-                        min(pe_cap, common["pe_base"] * 1.45))
+                        min(pe_cap, common["pe_base"] * rel_cap))
         common.update(pe_base=round(blended, 2),
                       pe_bear=round(blended * 0.8, 2),
                       pe_bull=round(blended * 1.2, 2),
                       peer_pe_multiple=round(peer["pe_median"], 2))
     if safe_positive(peer.get("ev_ebitda_median")) and company_type != "financial":
-        blended = clamp(0.5 * common["ev_ebitda_base"]
-                        + 0.5 * peer["ev_ebitda_median"],
+        blended = clamp((1 - peer_weight) * common["ev_ebitda_base"]
+                        + peer_weight * peer["ev_ebitda_median"],
                         max(ev_floor, common["ev_ebitda_base"] * 0.85),
-                        min(ev_cap, common["ev_ebitda_base"] * 1.45))
+                        min(ev_cap, common["ev_ebitda_base"] * rel_cap))
         common.update(ev_ebitda_base=round(blended, 2),
                       ev_ebitda_bear=round(blended * 0.82, 2),
                       ev_ebitda_bull=round(blended * 1.18, 2),

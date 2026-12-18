@@ -1211,10 +1211,13 @@ def apply_etf_valuation(etfs, stock_markets, hidden_upside=None):
                 continue
             matched_weight += weight
             weighted += weight * upside
-            if entry.get("bear_upside_pct") is not None:
+            # Scenario consistency: bear/bull use the exact same
+            # constituent set (names with base+bear+bull all present),
+            # renormalised over that shared weight only.
+            if (entry.get("bear_upside_pct") is not None
+                    and entry.get("bull_upside_pct") is not None):
                 bear_weight += weight
                 bear_weighted += weight * entry["bear_upside_pct"]
-            if entry.get("bull_upside_pct") is not None:
                 bull_weight += weight
                 bull_weighted += weight * entry["bull_upside_pct"]
             matched += 1
@@ -1226,14 +1229,16 @@ def apply_etf_valuation(etfs, stock_markets, hidden_upside=None):
             etf["constituent_upside_pct"] = round(implied, 2)
             etf["upside_pct"] = round(implied, 2)
             etf["fair_value"] = round(etf["price"] * (1 + implied / 100), 4)
-            # Scenario range: same weights x constituents' bear/bull
-            # upside, renormalised over scenario-matched weight.
+            # Scenario range over the shared constituent set; enforce
+            # bear <= base <= bull instead of swapping inverted values.
             etf["bear_value"] = (round(etf["price"] * (1 + bear_weighted / bear_weight / 100), 4)
                                  if bear_weight >= 20 else None)
             etf["bull_value"] = (round(etf["price"] * (1 + bull_weighted / bull_weight / 100), 4)
                                  if bull_weight >= 20 else None)
-            if etf["bear_value"] and etf["bull_value"] and etf["bear_value"] > etf["bull_value"]:
-                etf["bear_value"], etf["bull_value"] = etf["bull_value"], etf["bear_value"]
+            if etf["bear_value"] is not None:
+                etf["bear_value"] = min(etf["bear_value"], etf["fair_value"])
+            if etf["bull_value"] is not None:
+                etf["bull_value"] = max(etf["bull_value"], etf["fair_value"])
             etf["methods_used"] = 1
             etf["confidence"] = 75 if matched_weight >= 50 else 60 if matched_weight >= 35 else 45
             if etf.get("holdings_fallback"):

@@ -128,4 +128,14 @@ for row in all_rows:
             raise SystemExit(f"ERROR: {row['ticker']} calendar {_k} not ISO date")
 print(f"calendar coverage: {_cal}/{len(all_rows)} rows")
 
+# Scenario monotonicity: bear <= base <= bull whenever present.
+for row in all_rows:
+    base, bear, bull = row.get("fair_value"), row.get("bear_value"), row.get("bull_value")
+    if base is not None and bear is not None and bear > base + 1e-9:
+        raise SystemExit(f"ERROR: {row['ticker']} bear {bear} > base {base}")
+    if base is not None and bull is not None and bull < base - 1e-9:
+        raise SystemExit(f"ERROR: {row['ticker']} bull {bull} < base {base}")
+    if bear is not None and bull is not None and bear > bull + 1e-9:
+        raise SystemExit(f"ERROR: {row['ticker']} bear {bear} > bull {bull}")
+
 print("DATA VALIDATION PASSED: TW 50 + US 100 stocks + 38 ETFs")
