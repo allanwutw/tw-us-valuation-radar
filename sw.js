@@ -5,16 +5,12 @@
      background; bump CACHE whenever the shell changes so activate
      purges the previous version.
    Relative paths keep it working under the GitHub Pages subpath. */
-const CACHE = 'valuation-radar-v3';
-const LWC_URL = 'https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js';
+const CACHE = 'valuation-radar-v4';
 const SHELL = ['./', './index.html', './manifest.webmanifest',
                './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE)
-    .then(cache => Promise.all([
-      cache.addAll(SHELL).catch(() => {}),
-      cache.add(LWC_URL).catch(() => {}),
-    ]))
+    .then(cache => cache.addAll(SHELL).catch(() => {}))
     .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
@@ -26,17 +22,6 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET') return;
-  if (url.href === LWC_URL) {
-    // Chart library: cache-first so the PWA keeps zoomable K-lines offline.
-    event.respondWith(caches.open(CACHE).then(async cache => {
-      const cached = await cache.match(LWC_URL);
-      if (cached) return cached;
-      const response = await fetch(event.request);
-      if (response && response.ok) cache.put(LWC_URL, response.clone());
-      return response;
-    }));
-    return;
-  }
   if (url.origin !== self.location.origin) return;
   const isData = /\/data\/[^/]+\.json$/.test(url.pathname);
   if (isData) {

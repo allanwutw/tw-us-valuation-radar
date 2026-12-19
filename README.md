@@ -108,7 +108,7 @@ Bear ≤ Base ≤ Bull。
   KD 高低檔等中文訊號，及 0–100 技術強度分數
 - 近 180 個交易日 OHLCV 精簡序列（短鍵 `s.d/o/h/l/c/v`，量為千股）供前端繪圖
 
-前端個股詳情以 TradingView Lightweight Charts（CDN 載入、service worker 快取供 PWA 離線使用，載入失敗自動退回內建 canvas）顯示可縮放拖曳的日 K／週 K（前端聚合）蠟燭圖＋MA5/20/60＋成交量＋支撐／壓力／成本線，
+前端個股詳情以 TradingView Lightweight Charts v4.2.0（函式庫內嵌於 index.html，不依賴 CDN，service worker shell 快取供 PWA 離線使用；初始化失敗自動退回內建 canvas）顯示可縮放拖曳的日 K／週 K（前端聚合）蠟燭圖＋MA5/20/60＋成交量＋支撐／壓力／成本線，
 MACD／KD 指標面板與支撐壓力線；列表可依技術面篩選
 （低估＋技術轉強＝漲跌空間 ≥10% 且強度 ≥60、多頭排列、黃金交叉等），
 並顯示趨勢徽章。列表另有「綜合訊號」欄（估值漲跌空間＋技術強度合成一詞：
