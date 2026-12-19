@@ -312,6 +312,10 @@ function drawLwc(s,t,bars){const el=$('lwchart');if(!el||!window.LightweightChar
   if(chartMode==='D'){pline(t.resistance,'#ff7b86','壓力');pline(t.support,'#50d3a0','支撐')}
   pline(costOf(s),'#f4c36b','成本');
   chart.timeScale().fitContent();
+  let rafPending=false,lastRange=null,crossIdx=null;
+  const syncIndicators=()=>{if(rafPending)return;rafPending=true;requestAnimationFrame(()=>{rafPending=false;drawIndicators(bars,lastRange,crossIdx)})};
+  chart.timeScale().subscribeVisibleLogicalRangeChange(range=>{lastRange=range;syncIndicators()});
+  chart.subscribeCrosshairMove(param=>{crossIdx=(param&&param.logical!=null)?param.logical:null;syncIndicators()});
   return true;
  }catch(e){console.warn('Lightweight Charts failed, canvas fallback',e);return false}}
 function drawChart(){const s=chartStock;if(!s)return;const t=tech(s);if(!t)return;
@@ -337,11 +341,25 @@ function drawChartCanvas(){const s=chartStock;if(!s)return;const t=tech(s);const
  hline(cost,'#f4c36b','成本');
  ctx.fillStyle='#91a2bb';const fd=d=>`${Math.floor(d/100)%100}/${d%100}`;ctx.fillText(fd(bars[0].d),padL,h-4);const lastD=fd(bars[bars.length-1].d);ctx.fillText(lastD,padL+plotW-ctx.measureText(lastD).width,h-4);
  ctx.fillStyle='#f4c36b';ctx.fillText('MA5',padL+4,16);ctx.fillStyle='#76a9ff';ctx.fillText('MA20',padL+38,16);ctx.fillStyle='#65d5d0';ctx.fillText('MA60',padL+80,16);ctx.fillStyle='#c792ea';ctx.fillText('MA240',padL+122,16);
- if(!iv)return;const macd=macdArr(closes),kd=kdArr(bars);
- const p=setupCanvas(iv,124);const c2=p.ctx;const panelH=58;
+ drawIndicators(bars,null,null);
+}
+function drawIndicators(bars,range,crossIdx){const iv=$('ichart');if(!iv||!bars||!bars.length)return;
+ const closes=bars.map(b=>b.c);const macd=macdArr(closes),kd=kdArr(bars);
+ const p=setupCanvas(iv,124);const c2=p.ctx;const padR=56,padL=6,plotW=p.w-padL-padR,panelH=58;
+ const from=range?range.from:0,to=range?range.to:bars.length-1;
+ const span=Math.max(1,to-from);
+ const x=i=>padL+plotW*(i-from+0.5)/(span+1);
+ const bw=Math.max(1,plotW/(span+1)*0.65);
  const panel=(top,label)=>{c2.strokeStyle='#22334d';c2.strokeRect(padL,top,plotW,panelH);c2.fillStyle='#91a2bb';c2.font='11px sans-serif';c2.fillText(label,padL+4,top+13)};
- panel(4,'MACD');const mv=macd.hist.filter(v=>v!==null);const mmax=Math.max(...mv.map(Math.abs),0.001);const ym=v=>4+panelH/2-(v/mmax)*(panelH/2-4);macd.hist.forEach((v,i)=>{if(v===null)return;c2.fillStyle=v>=0?'#ff7b86':'#50d3a0';c2.fillRect(x(i)-bw/2,Math.min(ym(v),ym(0)),bw,Math.max(1,Math.abs(ym(v)-ym(0))))});drawLine(c2,macd.dif,x,ym,'#76a9ff',1);drawLine(c2,macd.dea,x,ym,'#f4c36b',1);
- panel(66,'KD(9,3,3)');const yk=v=>66+panelH-(v/100)*panelH;[20,80].forEach(v=>{c2.strokeStyle='#3a4c68';c2.setLineDash([4,4]);c2.beginPath();c2.moveTo(padL,yk(v));c2.lineTo(padL+plotW,yk(v));c2.stroke();c2.setLineDash([])});drawLine(c2,kd.K,x,yk,'#76a9ff');drawLine(c2,kd.D,x,yk,'#f4c36b');
+ c2.save();c2.beginPath();c2.rect(padL,0,plotW,124);c2.clip();
+ panel(4,'MACD');const mv=macd.hist.filter(v=>v!==null);const mmax=Math.max(...mv.map(Math.abs),0.001);const ym=v=>4+panelH/2-(v/mmax)*(panelH/2-4);
+ c2.strokeStyle='#3a4c68';c2.beginPath();c2.moveTo(padL,ym(0));c2.lineTo(padL+plotW,ym(0));c2.stroke();
+ macd.hist.forEach((v,i)=>{if(v===null||i<from-1||i>to+1)return;c2.fillStyle=v>=0?'#ff7b86':'#50d3a0';c2.fillRect(x(i)-bw/2,Math.min(ym(v),ym(0)),bw,Math.max(1,Math.abs(ym(v)-ym(0))))});
+ drawLine(c2,macd.dif,x,ym,'#76a9ff',1);drawLine(c2,macd.dea,x,ym,'#f4c36b',1);
+ panel(66,'KD(9,3,3)');const yk=v=>66+panelH-(v/100)*panelH;[20,80].forEach(v=>{c2.strokeStyle='#3a4c68';c2.setLineDash([4,4]);c2.beginPath();c2.moveTo(padL,yk(v));c2.lineTo(padL+plotW,yk(v));c2.stroke();c2.setLineDash([])});
+ drawLine(c2,kd.K,x,yk,'#76a9ff');drawLine(c2,kd.D,x,yk,'#f4c36b');
+ if(crossIdx!==null&&crossIdx!==undefined){const cx=x(crossIdx);if(cx>=padL&&cx<=padL+plotW){c2.strokeStyle='#91a2bb88';c2.setLineDash([3,3]);c2.beginPath();c2.moveTo(cx,4);c2.lineTo(cx,124);c2.stroke();c2.setLineDash([])}}
+ c2.restore();
 }
 function techSection(s){const t=tech(s);if(!t)return `<div class="section"><h3>技術分析</h3><div class="textblock">技術資料不足（K 線少於 30 根或抓取失敗）。</div></div>`;const cost=costOf(s);const price=num(s.price);const dist=cost&&price?((price/cost-1)*100):null;
  return `<div class="section"><h3>技術分析（近 180 個交易日還原日 K，含 MA240 年線，可縮放拖曳）</h3>
