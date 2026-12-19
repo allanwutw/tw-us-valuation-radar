@@ -1,5 +1,5 @@
 # 台美大型股估值雷達
-
+GPT+MUSE
 台股 50 檔 + 美股 100 檔候選大型股 + 38 檔 ETF（台股 ETF 20、美股 ETF 18）的估值儀表板，部署於 GitHub Pages：
 https://allanwutw.github.io/tw-us-valuation-radar/
 
