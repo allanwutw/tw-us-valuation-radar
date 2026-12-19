@@ -4,7 +4,9 @@ Input bars: list of dicts with date (datetime.date), open/high/low/close/volume,
 oldest first. Output: compact summary + last-N-days series for charting.
 Series uses short keys to keep data/latest.json small for GitHub Pages/mobile:
   s.d = [yyyymmdd, ...], s.o/h/l/c = prices rounded to 2dp,
-  s.v = volume in thousands (int).
+  s.v = volume in thousands (int), s.m240 = MA240 (年線) aligned to the
+  series (precomputed from the full 2y bars, since 180 bars alone cannot
+  yield a 240-day average; null where history is too short).
 """
 import math
 
@@ -212,6 +214,7 @@ def compute_technicals(bars):
         "l": [_round(b["low"]) for b in series_bars],
         "c": [_round(b["close"]) for b in series_bars],
         "v": [int(round(float(b.get("volume") or 0) / 1000)) for b in series_bars],
+        "m240": [_round(v) for v in ma240[-SERIES_DAYS:]],
     }
     return {
         "trend": trend,

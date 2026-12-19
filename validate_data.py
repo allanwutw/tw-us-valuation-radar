@@ -38,6 +38,12 @@ for market, count in expected.items():
             lengths = {len(series.get(k) or []) for k in ("d", "o", "h", "l", "c", "v")}
             if len(lengths) != 1 or lengths == {0}:
                 raise SystemExit(f"ERROR: {row['ticker']} tech series malformed")
+            _m240 = series.get("m240")
+            if _m240 is not None and (not isinstance(_m240, list)
+                    or len(_m240) != len(series.get("d") or [])
+                    or any(v is not None and not isinstance(v, (int, float))
+                           for v in _m240)):
+                raise SystemExit(f"ERROR: {row['ticker']} tech.s.m240 malformed")
             for _f in ("ma240", "bias60_pct"):
                 if tech.get(_f) is not None and not isinstance(tech.get(_f), (int, float)):
                     raise SystemExit(f"ERROR: {row['ticker']} tech.{_f} not numeric")
