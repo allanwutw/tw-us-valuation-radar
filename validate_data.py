@@ -38,6 +38,9 @@ for market, count in expected.items():
             lengths = {len(series.get(k) or []) for k in ("d", "o", "h", "l", "c", "v")}
             if len(lengths) != 1 or lengths == {0}:
                 raise SystemExit(f"ERROR: {row['ticker']} tech series malformed")
+            for _f in ("ma240", "bias60_pct"):
+                if tech.get(_f) is not None and not isinstance(tech.get(_f), (int, float)):
+                    raise SystemExit(f"ERROR: {row['ticker']} tech.{_f} not numeric")
             if tech.get("trend") not in ("bullish", "bearish", "neutral"):
                 raise SystemExit(f"ERROR: {row['ticker']} tech trend invalid")
 

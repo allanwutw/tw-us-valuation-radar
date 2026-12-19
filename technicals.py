@@ -118,6 +118,7 @@ def compute_technicals(bars):
     volumes = [float(b.get("volume") or 0) for b in bars]
     ma5, ma20 = _sma(closes, 5), _sma(closes, 20)
     ma60, ma120 = _sma(closes, 60), _sma(closes, 120)
+    ma240 = _sma(closes, 240)
     rsi = _rsi(closes)
     dif, dea, hist = _macd(closes)
     k_line, d_line = _kd(bars)
@@ -126,6 +127,8 @@ def compute_technicals(bars):
     close = closes[-1]
     last = lambda series: series[-1]  # noqa: E731
     m5, m20, m60, m120 = last(ma5), last(ma20), last(ma60), last(ma120)
+    m240 = last(ma240)
+    bias60 = (close / m60 - 1) * 100 if m60 else None
     rsi_now = last(rsi)
 
     # Trend state from MA alignment.
@@ -190,6 +193,12 @@ def compute_technicals(bars):
         signals.append("突破近60日壓力")
     if breakdown:
         signals.append("跌破近60日支撐")
+    if m240:
+        signals.append("站上年線（MA240）" if close > m240 else "跌破年線（MA240）")
+    if bias60 is not None and bias60 >= 15:
+        signals.append(f"60日乖離過大（{bias60:+.1f}%，過熱）")
+    elif bias60 is not None and bias60 <= -15:
+        signals.append(f"60日負乖離過大（{bias60:+.1f}%，超跌）")
     if vol_ratio and vol_ratio >= 1.8:
         signals.append(f"量增（{vol_ratio:.1f}× 20日均量）")
     elif vol_ratio and vol_ratio <= 0.5:
@@ -208,7 +217,8 @@ def compute_technicals(bars):
         "trend": trend,
         "score": score,
         "ma5": _round(m5), "ma20": _round(m20),
-        "ma60": _round(m60), "ma120": _round(m120),
+        "ma60": _round(m60), "ma120": _round(m120), "ma240": _round(m240),
+        "bias60_pct": _round(bias60, 1),
         "rsi14": _round(rsi_now, 1),
         "macd_dif": _round(last(dif), 3), "macd_dea": _round(last(dea), 3),
         "macd_hist": _round(last(hist), 3),

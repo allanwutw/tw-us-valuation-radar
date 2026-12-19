@@ -256,7 +256,7 @@ def download_bars(tickers):
             frame = with_retry(
                 f"download[{start}]",
                 lambda chunk=chunk: yf.download(
-                    chunk, period="1y", auto_adjust=True, group_by="ticker",
+                    chunk, period="2y", auto_adjust=True, group_by="ticker",
                     threads=False, progress=False),
                 "download_calls")
         except Exception as exc:
@@ -282,7 +282,7 @@ def download_bars(tickers):
             history = with_retry(
                 f"history {ticker}",
                 lambda ticker=ticker: yf.Ticker(ticker).history(
-                    period="1y", auto_adjust=True),
+                    period="2y", auto_adjust=True),
                 "history_fallback_calls")
             result[ticker] = bars_from_frame(history)
         except Exception as exc:
