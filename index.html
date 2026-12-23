@@ -43,6 +43,137 @@
     .confbar{height:6px;background:#253650;border-radius:6px;overflow:hidden;margin-top:4px;min-width:64px}.confbar>div{height:100%;background:linear-gradient(90deg,#4f9cda,#65d5d0)}
     @media(max-width:850px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.topbar{padding-top:22px}}
     @media(max-width:560px){body{font-size:17px}.stock-table{font-size:15.5px}.stock-name{font-size:17px}.tab,.ghost,.primary{font-size:16px;padding:12px 16px}.toolbar select,.search input{font-size:16px;padding:13px}.detail{font-size:13.5px;padding:9px 12px}.shell{width:calc(100% - 22px)}.topbar{display:block}.updated{text-align:left;margin-top:13px}.stats{gap:8px}.stat{padding:14px}.stat-value{font-size:23px}.toolbar select{flex:1;min-width:140px}.search{flex-basis:100%}.detailstats{grid-template-columns:repeat(2,minmax(0,1fr))}.scenario{gap:6px}.scenario>div{padding:10px}.scenario .val{font-size:15px}.modal{padding:18px}}
+/* ===== 手機版面同步自主站 Space (2026-12-23 Wu 版面調整，備份同步) =====
+   主站 Space 為主、GitHub 為備份；主站版面調整預設同步至此。
+   Desktop (>640px) is untouched; touch targets stay >=40px on primary controls
+   and list rows stay well above 40px. */
+body{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+@media (max-width:640px){
+  body{font-size:14px;line-height:1.45}
+  .shell{width:calc(100% - 16px)}
+  .topbar{padding:10px 0 4px;gap:8px}
+  h1{font-size:20px}
+  .brand{gap:8px}.brandmark{width:36px;height:36px;font-size:18px;border-radius:11px}
+  .eyebrow{font-size:10px;letter-spacing:1.2px;margin-bottom:2px}
+  .subtitle{font-size:11.5px;line-height:1.35;margin-top:0;flex:1;min-width:0}
+  .updated{font-size:11px;line-height:1.35;padding-top:0;text-align:right}
+  .updated strong{font-size:11.5px;margin-top:1px}
+  .marketbar{gap:6px;margin:6px 0 6px}
+  .tab,.ghost,.primary{font-size:12.5px;line-height:1.2;padding:7px 8px;min-height:40px;border-radius:9px}
+  .tab .count{font-size:11px;margin-left:3px}
+  .subbar{gap:6px;margin:0 0 6px}
+  .subtab{font-size:12px;line-height:1.2;padding:7px 9px;min-height:40px;white-space:nowrap}
+  .subtab .count{font-size:11px;margin-left:3px}
+  .subbar .hint{font-size:11px !important;color:var(--muted)}
+  .toolbar{gap:6px;padding:7px;border-radius:12px}
+  .search{flex-basis:100%;min-width:0}
+  .search input{font-size:13px;line-height:1.25;padding:8px 10px;min-height:40px}
+  .toolbar select{font-size:12.5px;line-height:1.25;padding:8px 8px;min-height:40px;flex:1 1 42%;min-width:0}
+  .toolbar #sort{flex:1 1 104px}
+  .toolbar .hint{font-size:10.5px;line-height:1.35;padding:0 2px;flex-basis:100%}
+  /* 清單標題區兩橫列（2026-12-23 Wu 截圖）：標題第一列、統計說明放下方拆兩橫列，
+     不再左右並排把說明擠成直排一字一行；各市場分頁共用同一結構。 */
+  .listhead{flex-direction:column;align-items:flex-start;gap:1px;margin:7px 2px 5px;font-size:11.5px;line-height:1.4}
+  .listhead strong{order:-1;font-size:13.5px;line-height:1.3;white-space:normal}
+  #resultCount{display:block;width:100%;min-width:0}
+  .rc-line{display:block}
+  .rc-line+.rc-line::before{content:""}
+  .grid{margin-bottom:24px}
+  .table-wrap{border-radius:12px}
+  /* 右邊各欄跟名稱/價格同步 12px（2026-12-23 Wu：整體接著往右欄位一起變小）；
+     表頭略小一級，欄寬（min-width/name-cell/meta/rangebar）不動。 */
+  .stock-table{font-size:12px;line-height:1.32;min-width:1200px}
+  .stock-table th{font-size:10.5px;line-height:1.3;padding:5px 8px}
+  .stock-table td{padding:4px 8px}
+  .stock-table .name-cell{min-width:172px}
+  .stock-name-row{gap:5px;align-items:center}
+  .stock-name-row>div{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;min-width:0}
+  .name-cell>.stock-ticker{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .stock-name{font-size:12px;line-height:1.3}
+  .price-now{font-size:12px}
+  .stock-ticker{font-size:10px;line-height:1.3;margin-top:1px}
+  /* 右欄細節/說明小字對齊左邊副標籤（2026-12-23 Wu 截圖圈選）：
+     .stock-meta 說明文與 .stock-ticker 同為 10px，分類標題 11px，列高收緊；欄寬不動。 */
+  .stock-meta{min-width:140px;max-width:200px;font-size:10px;line-height:1.35}
+  .stock-meta strong{font-size:11px;line-height:1.3}
+  .star{font-size:19px;padding:3px 2px;min-width:28px;min-height:34px}
+  .pill{font-size:10px;line-height:1.3;padding:1px 6px;margin-top:3px}
+  .stock-table .pill{margin-top:3px}
+  .stock-table .detail,.detail{font-size:11px;line-height:1.3;padding:6px 8px;min-height:34px}
+  .move-btn{font-size:12px;padding:6px 7px;min-height:34px;margin-right:3px}
+  .rangebar{min-width:110px}
+  .rangebar .track{height:8px;margin:3px 0 1px}
+  .rangebar .labels{font-size:9.5px;line-height:1.3}
+  .confbar{height:5px;margin-top:3px}
+  .table-empty,.empty,.loading{font-size:13px;padding:28px 12px}
+  .card{padding:11px;border-radius:12px}
+  .diagnostic{font-size:10px;line-height:1.4;padding:6px 8px;margin-top:7px}
+  .stats{gap:6px;margin-bottom:12px}
+  .stat{padding:10px;border-radius:12px}
+  .stat-label{font-size:11.5px}
+  .stat-value{font-size:19px;margin-top:4px}
+  .stat-foot{font-size:11px}
+  .notice{font-size:12.5px;line-height:1.5;padding:9px 11px;margin-bottom:12px}
+  .methodnote{margin-bottom:12px}
+  .methodnote summary{font-size:12.5px;padding:9px 11px}
+  .methodnote .stats{margin:0 11px 9px}
+  .methodnote #accuracyBar{margin:0 11px 9px}
+  .methodnote .notice{padding:0 11px 11px}
+  /* 點入分析頁（明細視窗）整體下調一級（2026-12-23 Wu）：
+     標題/內文/指標格/說明同步縮小，圖表標籤（chartlegend）維持可讀不動。 */
+  .backdrop{padding:8px}
+  .modal{padding:12px;border-radius:14px}
+  .modalname{font-size:17px;line-height:1.3}
+  .modalmeta{font-size:11px;line-height:1.4}
+  .close{width:34px;height:34px;font-size:19px;flex:none}
+  .detailstats{gap:5px;margin-top:10px}
+  .detailstat{padding:8px;border-radius:9px}
+  .detailstat .label{font-size:10.5px;line-height:1.35}
+  .detailstat .val{font-size:13.5px;line-height:1.35;margin-top:2px}
+  .section{margin-top:12px}
+  .section h3{font-size:12.5px;margin-bottom:6px;line-height:1.4}
+  .scenario{gap:5px}
+  .scenario>div{padding:8px}
+  .scenario .label{font-size:10.5px;line-height:1.35}
+  .scenario .val{font-size:13px;line-height:1.35;margin-top:2px}
+  .textblock{font-size:11.5px;line-height:1.55}
+  .diagitem,.okitem{font-size:11.5px;line-height:1.5;padding:7px 9px}
+  .techbar{gap:6px;margin-bottom:6px}
+  .techbar .tab{font-size:12px;padding:7px 11px;min-height:38px}
+  .chartwrap{padding:5px;border-radius:9px}
+  .chartlegend{top:9px;left:10px;gap:8px;font-size:10.5px}
+  .markernote{font-size:11.5px;line-height:1.5;margin-top:7px}
+  .siglist{gap:5px;margin-top:7px}
+  .sig{font-size:10.5px;line-height:1.35;padding:3px 8px}
+  .costrow{gap:6px;margin-top:8px;font-size:11.5px;line-height:1.4}
+  .costrow input{width:100px;font-size:12px;padding:7px 9px;min-height:38px}
+  .costrow button{font-size:12px;padding:7px 10px;min-height:38px}
+  .calwrap,.xraywrap{padding:10px;border-radius:12px;margin-bottom:24px}
+  .calwrap h3,.xraywrap h3{font-size:14px;margin:2px 0 7px}
+  .calrow{gap:6px;padding:6px 2px;font-size:12px;line-height:1.35}
+  .caldate{min-width:92px}
+  .xraygrid{grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:6px;margin:7px 0}
+  .xrayitem{gap:6px;padding:6px 9px;font-size:12px;line-height:1.32}
+  .xrayitem input[type=number]{width:62px;font-size:12px;padding:5px}
+  .barrow{grid-template-columns:minmax(92px,150px) 1fr 62px;gap:7px;padding:4px 0;font-size:12px;line-height:1.32}
+  .foot{font-size:11px;line-height:1.55;padding-bottom:22px}
+}
+
+/* 明細頁長說明收合（2026-12-23 Wu）：與主頁底部收折同款——共用
+   .methodnote 金色/琥珀色框與 summary 樣式（原生 ▶/▼、粗體、整列可點），
+   整站統一；此處只補明細內的間距（與一般 .section 相同的上距、展開內容
+   左右內距比照主頁 .methodnote 內容）。模型說明與資料來源收在明細下方、
+   預設收起，核心先看。與主站同步維護。 */
+details.fold{margin:21px 0 0}
+.foldbody{padding:0 15px 14px}
+.foldbody .section{margin-top:14px}
+.foldbody>.section:first-child{margin-top:2px}
+@media (max-width:640px){
+  details.fold{margin-top:12px}
+  .foldbody{padding:0 11px 11px}
+  .foldbody .section{margin-top:10px}
+}
+
   </style>
 </head>
 <body>
@@ -188,7 +319,9 @@ function signalLabel(s){const up=num(s.upside_pct);const t=tech(s);const score=t
  return{label:'中性觀望',cls:'warn'}}
 function signalCell(s){const g=signalLabel(s);return `<span class="pill ${g.cls}" title="綜合訊號：估值漲跌空間＋技術強度（雙重買點＝空間≥10%且強度≥60；基本面偏多＝空間≥10%但技術未跟上；估值偏高＝空間≤-10%；過熱警戒＝空間≤-25%且強度≥70，或60日乖離≥18%且空間<10%；債券/黃金ETF看折溢價±2%）">${g.label}</span>`}
 function compareBtn(s){const on=compareSet.has(key(s));return `<button class="detail" data-compare="${esc(ticker(s))}" title="加入並排比較（最多4檔）">${on?'✓比較中':'＋比較'}</button>`}
-function nameCell(s,sub){return `<td class="name-cell"><div class="stock-name-row"><button class="star ${watched(s)?'on':''}" data-watch="${esc(ticker(s))}" title="${watched(s)?'取消追蹤':'加入追蹤（僅存本機）'}">${watched(s)?'★':'☆'}</button><div><div class="stock-name" data-detail="${esc(ticker(s))}">${esc(s.name||s.display_name||ticker(s))}</div><div class="stock-ticker">${esc(sub)}</div></div></div>${techBadge(s)} ${staleBadge(s)}</td>`}
+// 名稱下方小字副標籤省略市場字樣（2026-12-23 Wu：有按鈕區分、算熟，同步自主站）：
+function shortAsset(v){const t=String(v||'').replace(/^(台股|美股)/,'').replace(/股票$/,'').replace(/\s*ETF\s*/g,'').trim();return t||String(v||'')}
+function nameCell(s,sub){return `<td class="name-cell" data-detail="${esc(ticker(s))}"><div class="stock-name-row"><button class="star ${watched(s)?'on':''}" data-watch="${esc(ticker(s))}" title="${watched(s)?'取消追蹤':'加入追蹤（僅存本機）'}">${watched(s)?'★':'☆'}</button><div><div class="stock-name" data-detail="${esc(ticker(s))}">${esc(s.name||s.display_name||ticker(s))}</div><div class="stock-ticker">${esc(sub)}</div></div></div>${techBadge(s)} ${staleBadge(s)}</td>`}
 function calEvents(){const today=new Date();today.setHours(0,0,0,0);const end=new Date(today);end.setDate(end.getDate()+14);const iso=d=>d.toISOString().slice(0,10);const out=[];for(const s of allStocks()){const c=s.calendar;if(!c)continue;const push=(date,type,extra)=>{if(date&&date>=iso(today)&&date<=iso(end))out.push({date,type,s,extra})};push(c.ex_dividend_date,'除息',num(c.distribution_per_unit)!==null?`每單位 ${fmt(c.distribution_per_unit,4)}`:'配息未提供');push(c.dividend_pay_date,'配息發放','');push(c.earnings_date,'財報','')}return out.sort((a,b)=>a.date.localeCompare(b.date)||a.type.localeCompare(b.type))}
 function renderCalendar(){const ev=calEvents().filter(e=>!mineOnly||watched(e.s));const covered=allStocks().filter(s=>s.calendar).length;$('marketTitle').textContent='除息／財報日曆（未來 14 天）';$('resultCount').textContent=`共 ${ev.length} 個事件｜日曆資料覆蓋 ${covered}/${allStocks().length} 檔（Yahoo Finance，7天輪替；台股ETF多未提供除息日，以發行商公告為準）${mineOnly?'｜只看我的追蹤':''}`;updateSummary(allStocks());$('comparePanel').innerHTML='';$('stockGrid').innerHTML=`<div class="calwrap"><h3>未來 14 天事件</h3>${ev.length?ev.map(e=>`<div class="calrow"><span class="caldate">${esc(e.date)}</span><span class="pill ${e.type==='除息'?'warn':e.type==='財報'?'bad':'good'}">${esc(e.type)}</span><span class="stock-name" data-detail="${esc(ticker(e.s))}">${esc(e.s.name||e.s.display_name||ticker(e.s))}</span><span class="stock-ticker">${esc(e.s.code||ticker(e.s))}</span><span>${esc(e.extra)}</span>${watched(e.s)?'<span class="pill">★ 追蹤</span>':''}<span class="stock-ticker">來源 ${esc(e.s.calendar.source||'Yahoo Finance')} · ${esc(e.s.calendar.as_of||'')}</span></div>`).join(''):'<div class="table-empty">未來 14 天內沒有已知事件（或尚未輪替到日曆資料）。</div>'}</div>`}
 const XRAY_KEY='valuation-radar-xray-v1';
@@ -227,7 +360,7 @@ function renderCompare(){const panel=$('comparePanel');const sel=allStocks().fil
 }
 function renderEtfTable(list){lastEtfList=list;
  const rows=list.map(s=>{const up=num(s.upside_pct);const cls=up===null?'neutral':up>0?'positive':up<0?'negative':'neutral';const exp=expectedReturn(s);
- return `<tr>${nameCell(s,(s.code||ticker(s))+' · '+(etfMarket(s)==='TW'?'台股ETF':'美股ETF')+' · '+s.asset_class)}
+ return `<tr>${nameCell(s,(s.code||ticker(s))+' · '+shortAsset(s.asset_class))}
  <td class="num">${priceCell(s)}</td>
  <td class="num">${pnlCell(s)}</td>
  <td class="num">${fairCell(s)}<div class="stock-ticker ${cls}">${pct(s.upside_pct)}</div></td>
@@ -243,7 +376,7 @@ function renderEtfTable(list){lastEtfList=list;
  <td class="stock-actions"><button class="move-btn" data-move="-1" data-move-ticker="${esc(ticker(s))}" title="上移" aria-label="上移">↑</button><button class="move-btn" data-move="1" data-move-ticker="${esc(ticker(s))}" title="下移" aria-label="下移">↓</button><button class="detail" data-detail="${esc(ticker(s))}">分析</button> ${compareBtn(s)}</td></tr>`}).join('');
  $('stockGrid').innerHTML=`<div class="table-wrap"><table class="stock-table" aria-label="ETF列表"><thead><tr><th>ETF名稱</th><th class="num">目前價格</th><th class="num">我的損益%</th><th class="num">成分股加權估值</th><th>綜合訊號</th><th>估值範圍（悲觀–樂觀）</th><th class="num">NAV</th><th class="num">折溢價</th><th class="num">殖利率</th><th class="num">期望報酬</th><th class="num">費用率</th><th class="num">信心度</th><th>資產類別／估值方式</th><th class="stock-actions">操作</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
-function render(){if(!payload)return;document.querySelectorAll('[data-market]').forEach(b=>b.classList.toggle('active',b.dataset.market===market));if(market==='CAL'){renderCalendar();return}if(market==='XRAY'){renderXray();return}$('etfSubbar').classList.toggle('show',market==='ETF');document.querySelectorAll('[data-etfsub]').forEach(b=>b.classList.toggle('active',b.dataset.etfsub===etfSub));let list=activeStocks();if(market==='ETF'&&etfSub!=='all')list=list.filter(s=>etfMarket(s)===etfSub);if(mineOnly)list=list.filter(watched);if(holdOnly)list=list.filter(isHolding);updateSummary(list);const q=$('search').value.trim().toLowerCase();const filter=$('statusFilter').value;if(q)list=list.filter(s=>[s.ticker,s.code,s.name,s.display_name,s.sector,s.asset_class].join(' ').toLowerCase().includes(q));if(filter==='valued')list=list.filter(isValued);if(filter==='missing')list=list.filter(s=>!isValued(s));if(filter==='review')list=list.filter(needsReview);const minConf=Number($('confidenceFilter').value||0);if(minConf>0)list=list.filter(s=>(num(s.confidence)??-1)>=minConf);const tf=$('techFilter').value;if(tf!=='all')list=list.filter(s=>techMatch(s,tf));const af=$('assetFilter').value;if(af!=='all')list=list.filter(s=>s.asset_class===af);const sort=$('sort').value;if(sort==='default'){list.sort((a,b)=>(a.is_etf&&b.is_etf)?etfOrderIndex(a)-etfOrderIndex(b):(a.is_etf?1:b.is_etf?-1:0))}else list.sort((a,b)=>{const av=sort==='confidence'?num(a.confidence):sort==='quality'?num(a.quality_score):sort==='price'?num(a.price):sort==='premium'?num(a.premium_pct):sort==='yield'?num(a.dividend_yield_pct):sort==='expense'?(num(a.expense_ratio_pct)===null?null:-num(a.expense_ratio_pct)):sort==='expected'?expectedReturn(a):sort==='analyst'?analystUpside(a):sort==='name'?String(a.name||a.ticker).localeCompare(String(b.name||b.ticker),'zh-Hant'):num(a.upside_pct);const bv=sort==='confidence'?num(b.confidence):sort==='quality'?num(b.quality_score):sort==='price'?num(b.price):sort==='premium'?num(b.premium_pct):sort==='yield'?num(b.dividend_yield_pct):sort==='expense'?(num(b.expense_ratio_pct)===null?null:-num(b.expense_ratio_pct)):sort==='expected'?expectedReturn(b):sort==='analyst'?analystUpside(b):sort==='name'?String(b.name||b.ticker).localeCompare(String(b.name||b.ticker),'zh-Hant'):num(b.upside_pct);if(sort==='name')return av;return (bv??-Infinity)-(av??-Infinity)});const belowFair=list.filter(s=>num(s.upside_pct)>0).length;const expVals=list.map(expectedReturn).filter(v=>v!==null);const avgExp=expVals.length?expVals.reduce((a,b)=>a+b,0)/expVals.length:null;$('resultCount').textContent=`共 ${list.length} 檔｜${belowFair} 檔低於公允價｜平均期望報酬 ${avgExp===null?'—':pct(avgExp)}`;$('marketTitle').textContent=market==='ALL'?'全部觀察清單（台股＋美股＋ETF）':market==='TW'?'台股觀察清單':market==='US'?'美股觀察清單':market==='ETF'?(etfSub==='TW'?'台股 ETF 觀察清單（折溢價・殖利率・費用率）':etfSub==='US'?'美股 ETF 觀察清單（折溢價・殖利率・費用率）':'ETF 觀察清單（折溢價・殖利率・費用率）'):'我的追蹤清單';renderCompare();$('watchCount').textContent=watch.size;$('mineCount').textContent=watch.size;$('mineToggle').classList.toggle('active',mineOnly);$('mineToggle').setAttribute('aria-pressed',mineOnly?'true':'false');$('holdCount').textContent=holdingCount();$('holdToggle').classList.toggle('active',holdOnly);$('holdToggle').setAttribute('aria-pressed',holdOnly?'true':'false');$('allCount').textContent=allStocks().length;$('twCount').textContent=stocks.TW.length;$('usCount').textContent=stocks.US.length;$('etfCount').textContent=(stocks.ETF||[]).length;$('etfAllCount').textContent=(stocks.ETF||[]).length;$('etfTwCount').textContent=(stocks.ETF||[]).filter(s=>etfMarket(s)==='TW').length;$('etfUsCount').textContent=(stocks.ETF||[]).filter(s=>etfMarket(s)==='US').length;
+function render(){if(!payload)return;document.querySelectorAll('[data-market]').forEach(b=>b.classList.toggle('active',b.dataset.market===market));if(market==='CAL'){renderCalendar();return}if(market==='XRAY'){renderXray();return}$('etfSubbar').classList.toggle('show',market==='ETF');document.querySelectorAll('[data-etfsub]').forEach(b=>b.classList.toggle('active',b.dataset.etfsub===etfSub));let list=activeStocks();if(market==='ETF'&&etfSub!=='all')list=list.filter(s=>etfMarket(s)===etfSub);if(mineOnly)list=list.filter(watched);if(holdOnly)list=list.filter(isHolding);updateSummary(list);const q=$('search').value.trim().toLowerCase();const filter=$('statusFilter').value;if(q)list=list.filter(s=>[s.ticker,s.code,s.name,s.display_name,s.sector,s.asset_class].join(' ').toLowerCase().includes(q));if(filter==='valued')list=list.filter(isValued);if(filter==='missing')list=list.filter(s=>!isValued(s));if(filter==='review')list=list.filter(needsReview);const minConf=Number($('confidenceFilter').value||0);if(minConf>0)list=list.filter(s=>(num(s.confidence)??-1)>=minConf);const tf=$('techFilter').value;if(tf!=='all')list=list.filter(s=>techMatch(s,tf));const af=$('assetFilter').value;if(af!=='all')list=list.filter(s=>s.asset_class===af);const sort=$('sort').value;if(sort==='default'){list.sort((a,b)=>(a.is_etf&&b.is_etf)?etfOrderIndex(a)-etfOrderIndex(b):(a.is_etf?1:b.is_etf?-1:0))}else list.sort((a,b)=>{const av=sort==='confidence'?num(a.confidence):sort==='quality'?num(a.quality_score):sort==='price'?num(a.price):sort==='premium'?num(a.premium_pct):sort==='yield'?num(a.dividend_yield_pct):sort==='expense'?(num(a.expense_ratio_pct)===null?null:-num(a.expense_ratio_pct)):sort==='expected'?expectedReturn(a):sort==='analyst'?analystUpside(a):sort==='name'?String(a.name||a.ticker).localeCompare(String(b.name||b.ticker),'zh-Hant'):num(a.upside_pct);const bv=sort==='confidence'?num(b.confidence):sort==='quality'?num(b.quality_score):sort==='price'?num(b.price):sort==='premium'?num(b.premium_pct):sort==='yield'?num(b.dividend_yield_pct):sort==='expense'?(num(b.expense_ratio_pct)===null?null:-num(b.expense_ratio_pct)):sort==='expected'?expectedReturn(b):sort==='analyst'?analystUpside(b):sort==='name'?String(b.name||b.ticker).localeCompare(String(b.name||b.ticker),'zh-Hant'):num(b.upside_pct);if(sort==='name')return av;return (bv??-Infinity)-(av??-Infinity)});const belowFair=list.filter(s=>num(s.upside_pct)>0).length;const expVals=list.map(expectedReturn).filter(v=>v!==null);const avgExp=expVals.length?expVals.reduce((a,b)=>a+b,0)/expVals.length:null;$('resultCount').innerHTML=`<span class="rc-line">共 ${list.length} 檔｜${belowFair} 檔低於公允價</span><span class="rc-line">平均期望報酬 ${avgExp===null?'—':pct(avgExp)}</span>`;$('marketTitle').textContent=market==='ALL'?'全部觀察清單（台股＋美股＋ETF）':market==='TW'?'台股觀察清單':market==='US'?'美股觀察清單':market==='ETF'?(etfSub==='TW'?'台股 ETF 觀察清單（折溢價・殖利率・費用率）':etfSub==='US'?'美股 ETF 觀察清單（折溢價・殖利率・費用率）':'ETF 觀察清單（折溢價・殖利率・費用率）'):'我的追蹤清單';renderCompare();$('watchCount').textContent=watch.size;$('mineCount').textContent=watch.size;$('mineToggle').classList.toggle('active',mineOnly);$('mineToggle').setAttribute('aria-pressed',mineOnly?'true':'false');$('holdCount').textContent=holdingCount();$('holdToggle').classList.toggle('active',holdOnly);$('holdToggle').setAttribute('aria-pressed',holdOnly?'true':'false');$('allCount').textContent=allStocks().length;$('twCount').textContent=stocks.TW.length;$('usCount').textContent=stocks.US.length;$('etfCount').textContent=(stocks.ETF||[]).length;$('etfAllCount').textContent=(stocks.ETF||[]).length;$('etfTwCount').textContent=(stocks.ETF||[]).filter(s=>etfMarket(s)==='TW').length;$('etfUsCount').textContent=(stocks.ETF||[]).filter(s=>etfMarket(s)==='US').length;
  if(!list.length){$('stockGrid').innerHTML=`<div class="table-wrap"><div class="table-empty">${holdOnly&&!holdingCount()?'尚未輸入持股。點任一股票／ETF名稱進分析，在技術分析下方輸入成本與股數（僅存本機瀏覽器，不會上傳）。':mineOnly&&!watch.size?'尚未追蹤任何股票／ETF。請點選名稱前的 ☆ 加入追蹤（僅存本機瀏覽器，不會上傳）。':market==='WATCH'?'尚未加入追蹤股票。請點選股票名稱前的 ☆。':'沒有符合條件的股票。'}</div></div>`;return}
  if(market==='ETF'){renderEtfTable(list);return}
  const rows=list.map(s=>{const up=num(s.upside_pct);const cls=up===null?'neutral':up>0?'positive':up<0?'negative':'neutral';const methods=num(s.methods_used);const sector=s.sector||'產業未分類';const model=methods===null?'估值方法未提供':`${methods} 種有效估值方法`;const notes=anomalyList(s);const diag=needsReview(s)?(notes[0]||(!s.universe_verified?'名單尚未完成驗證':status(s))):'';return `<tr>
@@ -405,17 +538,18 @@ function initTech(s){chartStock=s;requestAnimationFrame(()=>requestAnimationFram
  if(save)save.addEventListener('click',()=>{saveHolding(s.ticker,num($('costInput').value),num($('sharesInput').value));render();openDetail(s.ticker)});
  if(clear)clear.addEventListener('click',()=>{saveHolding(s.ticker,null,null);render();openDetail(s.ticker)});
 }
+// 明細頁長說明收合（同步自主站）：共用 .methodnote 金色框與主頁統一，預設收起。
+function foldSection(title,inner){return `<details class="methodnote fold"><summary>${esc(title)}</summary><div class="foldbody">${inner}</div></details>`}
 function openEtfDetail(s){const c=s.currency;$('modalName').textContent=s.name||s.display_name||s.ticker;
 $('modalMeta').innerHTML=`${esc(s.code||s.ticker)} · ETF｜${esc(s.asset_class)} · 價格日期 ${esc(s.price_as_of||'未提供')}${s.stale?'（舊資料，抓取失敗沿用）':''}`;
 const aum=num(s.aum);const aumText=aum===null?'未提供':(c==='TWD'?'NT$':'US$')+fmt(aum/1e8,1)+' 億';
 const holdings=(s.top_holdings||[]).slice(0,20).map(h=>`${esc(h.name)}（${esc(h.ticker)}）${fmt(h.weight_pct,2)}%`).join('｜');
 $('modalBody').innerHTML=`<div class="detailstats">${detailItemHtml('目前價格',priceCell(s))}${detailItem('NAV（Yahoo，可能落後一日）',num(s.nav)===null?'未提供':money(s.nav,c))}${detailItem('折溢價',pct(s.premium_pct))}${detailItemHtml('成分股加權估值',fairCell(s))}${detailItem('成分股加權漲跌空間',pct(s.upside_pct))}${detailItem('成分股權重覆蓋',num(s.constituent_coverage_pct)===null?'—':fmt(s.constituent_coverage_pct,1)+'%')}${detailItem('殖利率',num(s.dividend_yield_pct)===null?'未提供':fmt(s.dividend_yield_pct,2)+'%')}${detailItem('費用率（年）',num(s.expense_ratio_pct)===null?'未提供':fmt(s.expense_ratio_pct,3)+'%')}${detailItem('基金規模 AUM',aumText)}${detailItem('資產類別',s.asset_class)}${detailItem('Yahoo 分類',s.category||'未提供')}${detailItem('評估信心度',num(s.confidence)===null?'—':fmt(s.confidence,0)+' / 100')}</div>
 ${techSection(s)}
-<div class="section"><h3>估值方式</h3><div class="textblock">${esc(status(s))}\n股票型 ETF 以成分股權重（MoneyDJ 持股明細全部持股全數解析，0050 含全部 50 檔、SPYM／VTI 等亦全數抓取；估值使用其中所有可對應的成分股（不在台股50／美股100名單內的成分股以隱藏池內部估值、不在介面表列），詳情僅顯示前 20 大；失敗時備援 Yahoo 前十大／etfinfo）× 雷達成分股估值漲跌空間計算加權估值；債券／黃金型不給成分股估值，以 NAV 折溢價與殖利率評估。折溢價為正＝市價高於 NAV（溢價），為負＝折價；大漲跌日 Yahoo NAV 可能落後一日，請以發行商公告淨值為準。</div></div>
+${foldSection('估值方式與主要成分股',`<div class="section"><h3>估值方式</h3><div class="textblock">${esc(status(s))}\n股票型 ETF 以成分股權重（MoneyDJ 持股明細全部持股全數解析，0050 含全部 50 檔、SPYM／VTI 等亦全數抓取；估值使用其中所有可對應的成分股（不在台股50／美股100名單內的成分股以隱藏池內部估值、不在介面表列），詳情僅顯示前 20 大；失敗時備援 Yahoo 前十大／etfinfo）× 雷達成分股估值漲跌空間計算加權估值；債券／黃金型不給成分股估值，以 NAV 折溢價與殖利率評估。折溢價為正＝市價高於 NAV（溢價），為負＝折價；大漲跌日 Yahoo NAV 可能落後一日，請以發行商公告淨值為準。</div></div>
 <div class="section"><h3>主要成分股（前 20 大）</h3><div class="textblock">${holdings||'未提供'}${s.holdings_source?`\n成分股來源：${esc(s.holdings_source)}（資料日期 ${esc(s.holdings_as_of||'未提供')}，全部 ${fmt(s.holdings_count,0)} 檔，估值使用所有可對應成分股（含隱藏池））`:''}</div></div>
-<div class="section"><h3>資料來源與備註</h3><div class="textblock">${esc(s.source||'未提供資料來源')}\n${esc(s.notes||'目前沒有額外備註。')}</div></div>`;
-$('backdrop').classList.add('show');initTech(s)}
-function openDetail(t){const s=allStocks().find(x=>ticker(x).toUpperCase()===String(t).toUpperCase());if(!s)return;if(s.is_etf){openEtfDetail(s);return}const c=s.currency;$('modalName').textContent=s.name||s.display_name||s.ticker;$('modalMeta').innerHTML=`${esc(s.ticker)} · ${esc(s.sector||'產業未分類')} · 價格日期 ${esc(s.price_as_of||'未提供')}${s.stale?'（舊資料，抓取失敗沿用）':''}`;const issues=anomalyList(s);const methodText=num(s.methods_used)===null?'未提供':`${s.methods_used} 種`;const verification=s.universe_verified===true?'已通過代號識別核對':'尚未完成名單驗證';const conf=num(s.confidence);$('modalBody').innerHTML=`<div class="detailstats">${detailItemHtml('目前價格',priceCell(s))}${detailItemHtml('合理價',fairCell(s))}${detailItem('預估漲跌空間',pct(s.upside_pct))}${detailItem('估值信心度',num(s.confidence)===null?'—':`${fmt(s.confidence,1)} / 100`)}${detailItem('品質分數',num(s.quality_score)===null?'—':`${fmt(s.quality_score,1)} / 100`)}${detailItem('有效估值方法',methodText)}${detailItem('公司類型',s.company_type||'—')}${detailItem('現價隱含成長率（反推DCF）',num(s.implied_growth_pct)===null?'—':pct(s.implied_growth_pct))}${detailItem('同業PE中位數',fmt(s.peer_pe_multiple,1))}${detailItem('同業EV/EBITDA中位數',fmt(s.peer_ev_ebitda_multiple,1))}${detailItem('期望報酬（25/50/25）',pct(expectedReturn(s)))}${detailItem('分析師目標價（參考，不進估值）',num(s.analyst_target)===null?'未提供':money(s.analyst_target,c)+'（'+pct(analystUpside(s))+(num(s.analyst_count)?'，'+fmt(s.analyst_count,0)+'位分析師':'')+'）')}${detailItem('Beta／折現率（CAPM）',`${fmt(s.beta,2)} / ${num(s.discount_rate_pct)===null?'—':fmt(s.discount_rate_pct,2)+'%'}`)}${detailItem('自身歷史PE/PB中位數',`${fmt(s.hist_pe_median,1)} / ${fmt(s.hist_pb_median,2)}（${fmt(s.hist_years,0)}年）`)}</div>${techSection(s)}<div class="section"><h3>情境估值</h3><div class="scenario"><div><div class="label">Bear｜悲觀情境</div><div class="val">${money(s.bear_value,c)}</div></div><div><div class="label">Base｜中性合理價</div><div class="val">${fairCell(s)}</div></div><div><div class="label">Bull｜樂觀情境</div><div class="val">${money(s.bull_value,c)}</div></div></div></div><div class="section"><h3>為什麼用這組模型</h3><div class="textblock">${esc(whyText(s))}</div></div><div class="section"><h3>各模型估值</h3><div class="textblock">${Object.entries(s.model_values_base||{}).filter(([,v])=>num(v)!==null).map(([k,v])=>`${esc(MODEL_ZH[k]||k)}：${money(v,c)}`).join('｜')||'無'}</div></div><div class="section"><h3>估值狀態與模型品質</h3><div class="textblock">${esc(status(s))}</div><div class="textblock" style="margin-top:7px">信心度組成：${esc(confBreakdownText(s)||'—')}</div><div class="textblock" style="margin-top:7px">股票池驗證：${esc(verification)}。${esc(s.verification_detail||'')}</div>${conf!==null?`<div class="barwrap"><div class="bar" style="width:${Math.max(0,Math.min(100,conf))}%"></div></div>`:''}</div><div class="section"><h3>異常診斷</h3><div class="diagnostics">${issues.length?issues.map(x=>`<div class="diagitem">⚠ ${esc(x)}</div>`).join(''):'<div class="okitem">目前沒有估值模型異常訊息；仍應自行核對資料來源與假設。</div>'}${s.universe_verified!==true?'<div class="diagitem">⚠ 股票池尚未完成可靠來源驗證，不代表股票代號必然錯誤。</div>':''}</div></div><div class="section"><h3>財務與估值輸入</h3><div class="detailstats">${detailItem('Forward EPS',fmt(s.forward_eps,2))}${detailItem('BVPS',fmt(s.bvps,2))}${detailItem('EBITDA 欄位',fmt(s.forward_ebitda,0))}${detailItem('FCF 欄位',fmt(s.forward_fcf,0))}${detailItem('ROE',num(s.roe)===null?'—':`${fmt(s.roe*100,2)}%`)}${detailItem('FCF Margin',num(s.fcf_margin)===null?'—':`${fmt(s.fcf_margin*100,2)}%`)}${detailItem('淨負債',fmt(s.net_debt,0))}${detailItem('淨負債／EBITDA',fmt(s.net_debt_to_ebitda,2))}</div></div><div class="section"><h3>資料來源與備註</h3><div class="textblock">${esc(s.source||'未提供資料來源')}\n${esc(s.notes||'目前沒有額外備註。')}</div></div><div class="section"><h3>名單與資料狀態</h3><div class="textblock">股票池驗證：${esc(verification)}\n價格日期：${esc(s.price_as_of||'未提供')}\n資料幣別：${esc(s.currency||'未提供')}\n離群值降權：${s.outlier_adjusted?'yes':'no'}\n原始未調整合理價：${money(s.raw_fair_value,c)}</div></div>`;$('backdrop').classList.add('show');initTech(s)}
+`)}${foldSection('資料來源與備註',`<div class="section"><h3>資料來源與備註</h3><div class="textblock">${esc(s.source||'未提供資料來源')}\n${esc(s.notes||'目前沒有額外備註。')}</div></div>`)}`;$('backdrop').classList.add('show');initTech(s)}
+function openDetail(t){const s=allStocks().find(x=>ticker(x).toUpperCase()===String(t).toUpperCase());if(!s)return;if(s.is_etf){openEtfDetail(s);return}const c=s.currency;$('modalName').textContent=s.name||s.display_name||s.ticker;$('modalMeta').innerHTML=`${esc(s.ticker)} · ${esc(s.sector||'產業未分類')} · 價格日期 ${esc(s.price_as_of||'未提供')}${s.stale?'（舊資料，抓取失敗沿用）':''}`;const issues=anomalyList(s);const methodText=num(s.methods_used)===null?'未提供':`${s.methods_used} 種`;const verification=s.universe_verified===true?'已通過代號識別核對':'尚未完成名單驗證';const conf=num(s.confidence);$('modalBody').innerHTML=`<div class="detailstats">${detailItemHtml('目前價格',priceCell(s))}${detailItemHtml('合理價',fairCell(s))}${detailItem('預估漲跌空間',pct(s.upside_pct))}${detailItem('估值信心度',num(s.confidence)===null?'—':`${fmt(s.confidence,1)} / 100`)}${detailItem('品質分數',num(s.quality_score)===null?'—':`${fmt(s.quality_score,1)} / 100`)}${detailItem('有效估值方法',methodText)}${detailItem('公司類型',s.company_type||'—')}${detailItem('現價隱含成長率（反推DCF）',num(s.implied_growth_pct)===null?'—':pct(s.implied_growth_pct))}${detailItem('同業PE中位數',fmt(s.peer_pe_multiple,1))}${detailItem('同業EV/EBITDA中位數',fmt(s.peer_ev_ebitda_multiple,1))}${detailItem('期望報酬（25/50/25）',pct(expectedReturn(s)))}${detailItem('分析師目標價（參考，不進估值）',num(s.analyst_target)===null?'未提供':money(s.analyst_target,c)+'（'+pct(analystUpside(s))+(num(s.analyst_count)?'，'+fmt(s.analyst_count,0)+'位分析師':'')+'）')}${detailItem('Beta／折現率（CAPM）',`${fmt(s.beta,2)} / ${num(s.discount_rate_pct)===null?'—':fmt(s.discount_rate_pct,2)+'%'}`)}${detailItem('自身歷史PE/PB中位數',`${fmt(s.hist_pe_median,1)} / ${fmt(s.hist_pb_median,2)}（${fmt(s.hist_years,0)}年）`)}</div>${techSection(s)}<div class="section"><h3>情境估值</h3><div class="scenario"><div><div class="label">Bear｜悲觀情境</div><div class="val">${money(s.bear_value,c)}</div></div><div><div class="label">Base｜中性合理價</div><div class="val">${fairCell(s)}</div></div><div><div class="label">Bull｜樂觀情境</div><div class="val">${money(s.bull_value,c)}</div></div></div></div><div class="section"><h3>財務與估值輸入</h3><div class="detailstats">${detailItem('Forward EPS',fmt(s.forward_eps,2))}${detailItem('BVPS',fmt(s.bvps,2))}${detailItem('EBITDA 欄位',fmt(s.forward_ebitda,0))}${detailItem('FCF 欄位',fmt(s.forward_fcf,0))}${detailItem('ROE',num(s.roe)===null?'—':`${fmt(s.roe*100,2)}%`)}${detailItem('FCF Margin',num(s.fcf_margin)===null?'—':`${fmt(s.fcf_margin*100,2)}%`)}${detailItem('淨負債',fmt(s.net_debt,0))}${detailItem('淨負債／EBITDA',fmt(s.net_debt_to_ebitda,2))}</div></div>${foldSection('為什麼用這組模型（模型說明）',`<div class="section"><h3>為什麼用這組模型</h3><div class="textblock">${esc(whyText(s))}</div></div><div class="section"><h3>各模型估值</h3><div class="textblock">${Object.entries(s.model_values_base||{}).filter(([,v])=>num(v)!==null).map(([k,v])=>`${esc(MODEL_ZH[k]||k)}：${money(v,c)}`).join('｜')||'無'}</div></div><div class="section"><h3>估值狀態與模型品質</h3><div class="textblock">${esc(status(s))}</div><div class="textblock" style="margin-top:7px">信心度組成：${esc(confBreakdownText(s)||'—')}</div><div class="textblock" style="margin-top:7px">股票池驗證：${esc(verification)}。${esc(s.verification_detail||'')}</div>${conf!==null?`<div class="barwrap"><div class="bar" style="width:${Math.max(0,Math.min(100,conf))}%"></div></div>`:''}</div><div class="section"><h3>異常診斷</h3><div class="diagnostics">${issues.length?issues.map(x=>`<div class="diagitem">⚠ ${esc(x)}</div>`).join(''):'<div class="okitem">目前沒有估值模型異常訊息；仍應自行核對資料來源與假設。</div>'}${s.universe_verified!==true?'<div class="diagitem">⚠ 股票池尚未完成可靠來源驗證，不代表股票代號必然錯誤。</div>':''}</div></div>`)}${foldSection('資料來源與備註・名單與資料狀態',`<div class="section"><h3>資料來源與備註</h3><div class="textblock">${esc(s.source||'未提供資料來源')}\n${esc(s.notes||'目前沒有額外備註。')}</div></div><div class="section"><h3>名單與資料狀態</h3><div class="textblock">股票池驗證：${esc(verification)}\n價格日期：${esc(s.price_as_of||'未提供')}\n資料幣別：${esc(s.currency||'未提供')}\n離群值降權：${s.outlier_adjusted?'yes':'no'}\n原始未調整合理價：${money(s.raw_fair_value,c)}</div></div>`)}`;$('backdrop').classList.add('show');initTech(s)}
 function closeModal(){$('backdrop').classList.remove('show');if(lwChart){try{lwChart.remove()}catch{} lwChart=null}}
 async function checkSwUpdate(){try{if(!('serviceWorker' in navigator))return;const reg=await navigator.serviceWorker.getRegistration();if(reg)await Promise.race([reg.update(),new Promise(r=>setTimeout(r,1500))])}catch{}}
 async function loadData(){const btn=$('reload');btn.disabled=true;btn.textContent='載入中…';$('stockGrid').innerHTML='<div class="loading">正在讀取估值資料…</div>';try{await checkSwUpdate();const url=`${DATA_URL}?v=${Date.now()}`;const res=await fetch(url,{cache:'no-store'});if(!res.ok)throw new Error(`資料讀取失敗（HTTP ${res.status}）`);const data=await res.json();if(!data.markets||!Array.isArray(data.markets.TW)||!Array.isArray(data.markets.US))throw new Error('JSON 結構不符合預期');payload=data;stocks=data.markets;stocks.ETF=Array.isArray(data.markets.ETF)?data.markets.ETF:[];const classes=[...new Set(stocks.ETF.map(x=>x.asset_class).filter(Boolean))];$('assetFilter').innerHTML='<option value="all">全部資產類別</option>'+classes.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');const dt=data.updated_at?new Date(data.updated_at):null;$('updatedAt').innerHTML=`資料最後更新<strong>${dt&&!Number.isNaN(dt.getTime())?dt.toLocaleString('zh-TW',{hour12:false,timeZone:'Asia/Taipei'})+'（台灣時間）':'時間未提供'}</strong>`;if(data.warning){$('globalNotice').textContent=data.warning;$('globalNotice').classList.add('show');$('methodNote').classList.add('show')}else{$('globalNotice').classList.remove('show');$('methodNote').classList.remove('show')};const acc=data.accuracy;if(acc){const hz=Object.entries(acc.horizons||{}).map(([d,v])=>{const bm=Object.entries(v.by_model||{}).map(([k,m])=>`${k} 誤差 ${m.median_error_pct}%`).join('、');return `${d} 天：方向命中率 ${v.direction_hit_rate_pct??'—'}%、中位誤差 ${v.median_error_pct}%、排序IC ${v.spearman_ic??'—'}（${v.samples} 檔）${bm?'｜分模型：'+bm:''}`}).join('｜');$('accuracyBar').textContent=`估值準確度追蹤：已記錄 ${acc.tracked_days} 天（自 ${acc.first_date}）${hz?'｜'+hz:'｜累積滿 30 天後開始計算命中率'}`;$('accuracyBar').classList.add('show')}document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.market===market));render()}catch(e){console.error(e);$('stockGrid').innerHTML=`<div class="empty"><strong>資料載入失敗</strong><br>${esc(e.message)}<br>請確認 GitHub Pages 已完成部署，且 site/data/latest.json 存在。</div>`}finally{btn.disabled=false;btn.textContent='↻ 更新畫面資料'}}
