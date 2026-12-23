@@ -109,6 +109,104 @@ def _cross_recent(fast, slow, lookback=5):
     return None
 
 
+def _cross_at(fast, slow, i, lookback=3):
+    """'golden'/'death' if fast crossed slow within lookback bars ending i."""
+    for j in range(max(1, i - lookback + 1), i + 1):
+        if None in (fast[j], slow[j], fast[j - 1], slow[j - 1]):
+            continue
+        if fast[j - 1] <= slow[j - 1] and fast[j] > slow[j]:
+            return "golden"
+        if fast[j - 1] >= slow[j - 1] and fast[j] < slow[j]:
+            return "death"
+    return None
+
+
+def composite_markers(bars):
+    """Composite buy/sell markers: >=3 of 6 components same direction.
+
+    Components: volume, MACD cross, KD cross (low/high zone), RSI
+    oversold/overbought turn or divergence, MA20 cross, support/resistance.
+    Returns [{i, type: 'buy'|'sell', score, triggers:[...]}] with a
+    10-bar cooldown per type. Educational observation markers, not orders.
+    """
+    closes = [b["close"] for b in bars]
+    volumes = [float(b.get("volume") or 0) for b in bars]
+    ma20 = _sma(closes, 20)
+    rsi = _rsi(closes)
+    dif, dea, hist = _macd(closes)
+    k_line, d_line = _kd(bars)
+    vol_ma20 = _sma(volumes, 20)
+    markers = []
+    last_at = {"buy": -99, "sell": -99}
+    for i in range(60, len(bars)):
+        bar, prev = bars[i], bars[i - 1]
+        close, vol_ratio = closes[i], (
+            volumes[i] / vol_ma20[i] if vol_ma20[i] else None)
+        buy, sell = [], []
+        # 1. Volume: surge on up day / dry-up stabilisation (mirror sell).
+        if vol_ratio:
+            if vol_ratio >= 1.3 and close > bar["open"] and close > prev["close"]:
+                buy.append("量增價漲")
+            elif vol_ratio <= 0.6 and close >= prev["close"] * 0.995 \
+                    and closes[i - 5] > close:
+                buy.append("量縮止跌")
+            if vol_ratio >= 1.3 and close < bar["open"] and close < prev["close"]:
+                sell.append("量增價跌")
+            elif vol_ratio <= 0.6 and close <= prev["close"] * 1.005 \
+                    and closes[i - 5] < close:
+                sell.append("量縮滯漲")
+        # 2. MACD cross (within 3 bars).
+        mc = _cross_at(dif, dea, i)
+        if mc == "golden":
+            buy.append("MACD 黃金交叉")
+        elif mc == "death":
+            sell.append("MACD 死亡交叉")
+        # 3. KD cross in low/high zone.
+        kc = _cross_at(k_line, d_line, i)
+        if kc == "golden" and k_line[i] is not None and k_line[i] < 50:
+            buy.append("KD 低檔黃金交叉")
+        elif kc == "death" and k_line[i] is not None and k_line[i] > 50:
+            sell.append("KD 高檔死亡交叉")
+        # 4. RSI oversold/overbought turn or divergence vs 20 bars ago.
+        if rsi[i] is not None and rsi[i - 1] is not None:
+            if rsi[i - 1] < 35 and rsi[i] > rsi[i - 1]:
+                buy.append("RSI 超賣回升")
+            elif rsi[i - 1] > 70 and rsi[i] < rsi[i - 1]:
+                sell.append("RSI 超買回落")
+            elif rsi[i - 20] is not None:
+                if close < closes[i - 20] and rsi[i] > rsi[i - 20] + 3:
+                    buy.append("RSI 底背離")
+                elif close > closes[i - 20] and rsi[i] < rsi[i - 20] - 3:
+                    sell.append("RSI 頂背離")
+        # 5. MA20 cross (within 3 bars).
+        mac = _cross_at(closes, ma20, i)
+        if mac == "golden":
+            buy.append("站上 MA20")
+        elif mac == "death":
+            sell.append("跌破 MA20")
+        # 6. Breakout / support hold (mirror breakdown / resistance reject).
+        prior = bars[i - 60:i]
+        resistance = max(b["high"] for b in prior)
+        support = min(b["low"] for b in prior)
+        if close > resistance:
+            buy.append("突破 60 日壓力")
+        elif bar["low"] <= support * 1.02 and close > prev["close"] \
+                and close > bar["open"]:
+            buy.append("支撐守住反彈")
+        if close < support:
+            sell.append("跌破 60 日支撐")
+        elif bar["high"] >= resistance * 0.98 and close < prev["close"] \
+                and close < bar["open"]:
+            sell.append("壓力區遇賣壓")
+        for kind, triggers, other in (("buy", buy, sell), ("sell", sell, buy)):
+            if len(triggers) >= 3 and len(triggers) > len(other) \
+                    and i - last_at[kind] >= 10:
+                markers.append({"i": i, "type": kind,
+                                "score": len(triggers), "triggers": triggers})
+                last_at[kind] = i
+    return markers
+
+
 def compute_technicals(bars):
     """bars: oldest-first OHLCV dicts. Returns None if too little data."""
     bars = [b for b in bars
@@ -206,6 +304,14 @@ def compute_technicals(bars):
     elif vol_ratio and vol_ratio <= 0.5:
         signals.append("量縮（低於20日均量一半）")
 
+    # Composite markers aligned to the chart series (daily bars only).
+    offset = len(bars) - min(SERIES_DAYS, len(bars))
+    markers = [{"d": int(bars[m["i"]]["date"].strftime("%Y%m%d")),
+                "type": m["type"], "score": m["score"],
+                "triggers": m["triggers"]}
+               for m in composite_markers(bars) if m["i"] >= offset]
+    latest_marker = markers[-1] if markers and \
+        markers[-1]["d"] == int(bars[-1]["date"].strftime("%Y%m%d")) else None
     series_bars = bars[-SERIES_DAYS:]
     series = {
         "d": [int(b["date"].strftime("%Y%m%d")) for b in series_bars],
@@ -233,6 +339,8 @@ def compute_technicals(bars):
         "cross": cross, "macd_cross": macd_cross,
         "breakout": breakout, "breakdown": breakdown,
         "signals": signals,
+        "markers": markers,
+        "marker_now": latest_marker,
         "bars": len(bars),
         "s": series,
     }
