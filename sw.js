@@ -5,7 +5,7 @@
      background; bump CACHE whenever the shell changes so activate
      purges the previous version.
    Relative paths keep it working under the GitHub Pages subpath. */
-const CACHE = 'valuation-radar-v8';
+const CACHE = 'valuation-radar-v9';
 const SHELL = ['./', './index.html', './manifest.webmanifest',
                './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => {

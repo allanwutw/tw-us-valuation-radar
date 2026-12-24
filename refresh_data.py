@@ -49,7 +49,7 @@ RETRY_BASE_SEC = float(os.environ.get("REFRESH_RETRY_BASE_SEC", "2"))
 TODAY = date.today()
 
 STATS = {"download_calls": 0, "history_fallback_calls": 0, "info_calls": 0,
-         "funds_calls": 0, "moneydj_calls": 0, "financials_calls": 0, "calendar_calls": 0, "retries": 0, "cache_hits": 0, "cache_refreshes": 0}
+         "funds_calls": 0, "moneydj_calls": 0, "financials_calls": 0, "calendar_calls": 0, "twse_fallback_calls": 0, "retries": 0, "cache_hits": 0, "cache_refreshes": 0}
 PREVIOUS = {}   # ticker -> previous run's row (stale fallback source)
 CACHE = {}      # ticker -> fundamentals_cache entry persisted in latest.json
 
@@ -288,7 +288,127 @@ def download_bars(tickers):
         except Exception as exc:
             print(f"history fallback failed {ticker}: {str(exc)[:120]}")
             result[ticker] = []
+    return supplement_twse_lagging(result)
+
+
+def _expected_last_date(last_dates):
+    """Latest trading day evidenced by at least 5 tickers (guards against
+    one spurious future bar dragging the whole group)."""
+    counts = {}
+    for day in last_dates:
+        counts[day] = counts.get(day, 0) + 1
+    evidenced = [day for day, n in counts.items() if n >= 5]
+    return max(evidenced) if evidenced else (max(counts) if counts else None)
+
+
+def _twse_month_bars(code, year, month):
+    """Official TWSE daily bars for one listed (.TW) code/month.
+
+    Yahoo intermittently returns a NaN close for TWSE-listed ETFs on the
+    latest trading day (seen 2026-12-23: all 11 listed TW ETFs lagged a
+    day while TW stocks and TPEx .TWO ETFs updated), so lagging .TW
+    tickers are topped up from the exchange itself."""
+    url = ("https://www.twse.com.tw/exchangeReport/STOCK_DAY"
+           f"?response=json&date={year:04d}{month:02d}01&stockNo={code}")
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        payload = json.loads(response.read().decode("utf-8", "replace"))
+    if payload.get("stat") != "OK":
+        raise RuntimeError(f"TWSE stat={payload.get('stat')}")
+    fields = payload.get("fields") or []
+    idx = {name: fields.index(name) for name in
+           ("日期", "成交股數", "開盤價", "最高價", "最低價", "收盤價")}
+
+    def num(value):
+        return number_or_none(str(value).replace(",", "").strip())
+
+    bars = []
+    for row_ in payload.get("data") or []:
+        roc = str(row_[idx["日期"]]).split("/")
+        if len(roc) != 3:
+            continue
+        bar = {"date": date(int(roc[0]) + 1911, int(roc[1]), int(roc[2])),
+               "open": num(row_[idx["開盤價"]]),
+               "high": num(row_[idx["最高價"]]),
+               "low": num(row_[idx["最低價"]]),
+               "close": num(row_[idx["收盤價"]]),
+               "volume": num(row_[idx["成交股數"]]) or 0}
+        if None not in (bar["open"], bar["high"], bar["low"], bar["close"]):
+            bars.append(bar)
+    return bars
+
+
+def supplement_twse_lagging(result):
+    """Append TWSE official bars to .TW tickers whose Yahoo series ends
+    before the TW group's latest evidenced trading day. Failures leave
+    the series lagging; mark_price_lagging then flags it stale instead
+    of silently presenting the old close as current."""
+    tw = {t: bars for t, bars in result.items()
+          if t.endswith(".TW") and bars}
+    if not tw:
+        return result
+    expected = _expected_last_date([bars[-1]["date"] for bars in tw.values()])
+    lagging = [t for t, bars in tw.items() if bars[-1]["date"] < expected]
+    for ticker in lagging:
+        bars = result[ticker]
+        last = bars[-1]["date"]
+        months = []
+        cursor = date(last.year, last.month, 1)
+        while cursor <= expected:
+            months.append((cursor.year, cursor.month))
+            cursor = (date(cursor.year + 1, 1, 1) if cursor.month == 12
+                      else date(cursor.year, cursor.month + 1, 1))
+        try:
+            added = []
+            for year, month in months:
+                STATS["twse_fallback_calls"] += 1
+                added.extend(
+                    bar for bar in _twse_month_bars(ticker[:-3], year, month)
+                    if last < bar["date"] <= expected)
+                time.sleep(0.35)  # be polite to the exchange endpoint
+            if added:
+                result[ticker] = bars + sorted(added, key=lambda b: b["date"])
+                print(f"TWSE supplement {ticker}: +{len(added)} bar(s) "
+                      f"to {result[ticker][-1]['date']}")
+            else:
+                print(f"TWSE supplement {ticker}: no newer bar "
+                      f"(still {last}, expected {expected})")
+        except Exception as exc:
+            print(f"TWSE supplement failed {ticker}: {str(exc)[:120]}")
     return result
+
+
+def mark_price_lagging(all_rows):
+    """Flag every priced row whose price date lags its market group's
+    latest evidenced trading day. Stale used to mean only 'fetch failed
+    and fell back', so a source returning yesterday's close as a valid
+    bar counted as fresh (stale=0 while 11 ETFs were a day behind).
+    Returns (lagging tickers, {group: latest date})."""
+    def group(row):
+        return "TW" if row["ticker"].endswith((".TW", ".TWO")) else "US"
+
+    latest = {}
+    for name in ("TW", "US"):
+        days = [date.fromisoformat(row["price_as_of"]) for row in all_rows
+                if group(row) == name and row.get("price") is not None
+                and row.get("price_as_of")]
+        latest[name] = _expected_last_date(days)
+    lagging = []
+    for row in all_rows:
+        expected = latest[group(row)]
+        if (expected and row.get("price") is not None
+                and row.get("price_as_of")
+                and date.fromisoformat(row["price_as_of"]) < expected):
+            row["stale"] = True
+            row["price_lagging"] = True
+            row["notes"] = (row.get("notes") + "；" if row.get("notes")
+                            else "") + (
+                f"價格日期 {row['price_as_of']} 落後最新交易日 "
+                f"{expected.isoformat()}，估值與技術標記請謹慎判讀")
+            lagging.append(row["ticker"])
+    return lagging, {name: (day.isoformat() if day else None)
+                      for name, day in latest.items()}
 
 
 def apply_bars(row, bars):
@@ -1523,14 +1643,21 @@ def main():
         print(f"ETF {etf['ticker']}: {etf['valuation_status']}")
     markets["ETF"] = etfs
 
-    accuracy = update_history(markets)
     all_rows = [row for rows in markets.values() for row in rows]
+    lagging_tickers, latest_price_as_of = mark_price_lagging(all_rows)
+    accuracy = update_history(markets)
+    if lagging_tickers:
+        print(f"price lagging {len(lagging_tickers)}: {lagging_tickers} "
+              f"(latest {latest_price_as_of})")
     refresh_stats = {
         **STATS,
         "tickers": len(all_rows),
         "priced": sum(1 for r in all_rows if r.get("price") is not None),
         "with_tech": sum(1 for r in all_rows if r.get("tech")),
         "stale": sum(1 for r in all_rows if r.get("stale")),
+        "price_lagging": len(lagging_tickers),
+        "lagging_tickers": lagging_tickers,
+        "latest_price_as_of": latest_price_as_of,
         "hidden_pool_selected": hidden_pool["selected"],
         "hidden_pool_valued": hidden_pool["valued"],
         "with_calendar": sum(1 for r in all_rows if r.get("calendar")),

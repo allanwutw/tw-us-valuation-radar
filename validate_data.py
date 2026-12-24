@@ -91,6 +91,26 @@ for row in all_rows:
         raise SystemExit(f"ERROR: {row['ticker']} stale must be boolean")
     if row.get("stale") and not row.get("data_as_of"):
         raise SystemExit(f"ERROR: {row['ticker']} stale without data_as_of")
+
+# A priced row behind its market group's latest evidenced trading day
+# must be flagged stale; otherwise a source quietly returning
+# yesterday's close passes as fresh (2026-12-23 TW ETFs, stale=0).
+for group_name, suffixes in (("TW", (".TW", ".TWO")), ("US", ())):
+    group_rows = [row for row in all_rows
+                  if (row["ticker"].endswith((".TW", ".TWO"))
+                      if group_name == "TW"
+                      else not row["ticker"].endswith((".TW", ".TWO")))
+                  and row.get("price") is not None and row.get("price_as_of")]
+    counts = {}
+    for row in group_rows:
+        counts[row["price_as_of"]] = counts.get(row["price_as_of"], 0) + 1
+    evidenced = [day for day, n in counts.items() if n >= 5]
+    latest = max(evidenced) if evidenced else (max(counts) if counts else None)
+    for row in group_rows:
+        if latest and row["price_as_of"] < latest and not row.get("stale"):
+            raise SystemExit(
+                f"ERROR: {row['ticker']} price_as_of {row['price_as_of']} "
+                f"lags {group_name} latest {latest} but is not marked stale")
 print(f"coverage: priced {priced}/{total} ({priced / total:.1%}), "
       f"tech {with_tech}/{total} ({with_tech / total:.1%}), stale {stale}")
 if priced / total < 0.90:
