@@ -505,10 +505,14 @@ function drawChartCanvas(){const s=chartStock;if(!s)return;const t=tech(s);const
  drawLine(ctx,ma5,x,y,'#f4c36b');drawLine(ctx,ma20,x,y,'#76a9ff');drawLine(ctx,ma60,x,y,'#65d5d0');drawLine(ctx,ma240,x,y,'#c792ea',1.2);
  const hline=(v,color,label)=>{if(num(v)===null)return;ctx.strokeStyle=color;ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(padL,y(v));ctx.lineTo(padL+plotW,y(v));ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=color;ctx.fillText(label+' '+fmt(v,2),padL+4,y(v)-4)};
  if(chartMode==='D'){hline(t.resistance,'#ff7b86','壓力');hline(t.support,'#50d3a0','支撐')}
+ const lastBar=bars[bars.length-1];if(lastBar)hline(lastBar.c,lastBar.c>=lastBar.o?'#ff7b86':'#50d3a0','現價');
  hline(cost,'#f4c36b','成本');
  markersOf(s,bars).forEach(m=>{const b=bars[m.i];if(!b)return;const px=x(m.i);const weak=m.score<4&&!isStabilizeMarker(m);ctx.globalAlpha=weak?0.55:1;ctx.fillStyle=m.type==='buy'?'#ff7b86':'#50d3a0';ctx.font='bold '+(weak?9:isStabilizeMarker(m)?11:10.5)+'px sans-serif';const label=(m.type==='buy'?'▲':'▼')+markerChartText(m);const py=m.type==='buy'?y(b.l)+14:y(b.h)-6;ctx.fillText(label,px-ctx.measureText(label).width/2,py);ctx.globalAlpha=1});ctx.font='11px sans-serif';
  ctx.fillStyle='#91a2bb';const fd=d=>`${Math.floor(d/100)%100}/${d%100}`;ctx.fillText(fd(bars[0].d),padL,h-4);const lastD=fd(bars[bars.length-1].d);ctx.fillText(lastD,padL+plotW-ctx.measureText(lastD).width,h-4);
  ctx.fillStyle='#f4c36b';ctx.fillText('MA5',padL+4,16);ctx.fillStyle='#76a9ff';ctx.fillText('MA20',padL+38,16);ctx.fillStyle='#65d5d0';ctx.fillText('MA60',padL+80,16);ctx.fillStyle='#c792ea';ctx.fillText('MA240',padL+122,16);
+ ctx.font='bold 10.5px sans-serif';let lx=padL+4;const legendItem=(text,color)=>{ctx.fillStyle=color;ctx.fillText(text,lx,30);lx+=ctx.measureText(text).width+8};
+ if(chartMode==='D'){legendItem('┄壓力','#ff7b86');legendItem('┄支撐','#50d3a0')}
+ legendItem('┄','#ff7b86');lx-=8;legendItem('現價','#e8eef8');lx-=8;legendItem('┄','#50d3a0');legendItem('┄成本*','#f4c36b');ctx.font='11px sans-serif';
  drawIndicators(bars,null,null);
 }
 function drawIndicators(bars,range,crossIdx){const iv=$('ichart');if(!iv||!bars||!bars.length)return;
@@ -545,7 +549,8 @@ function markerNote(s){const bars=barsOf(s);const ms=markersOf(s,bars);const m=m
 function techSection(s){const t=tech(s);if(!t)return `<div class="section"><h3>技術分析</h3><div class="textblock">技術資料不足（K 線少於 30 根或抓取失敗）。</div></div>`;const cost=costOf(s);const price=num(s.price);const dist=cost&&price?((price/cost-1)*100):null;
  return `<div class="section"><h3>技術分析（近 180 個交易日還原日 K，含 MA240 年線，可縮放拖曳）</h3>
  <div class="techbar"><button class="tab ${chartMode==='D'?'active':''}" data-chart="D">日K</button><button class="tab ${chartMode==='W'?'active':''}" data-chart="W">週K</button><span class="sig">${trendLabel(t.trend)} · 強度 ${fmt(t.score,0)}/100</span></div>
- <div class="chartwrap"><div class="chartlegend" id="chartlegend"><span style="color:#f4c36b">MA5</span><span style="color:#76a9ff">MA20</span><span style="color:#65d5d0">MA60</span><span style="color:#c792ea">MA240</span><span style="color:#ff7b86">買★</span><span style="color:#50d3a0">賣★</span><span style="color:#8fa3bd">3分弱</span><span style="color:#f4c36b">止穩</span></div><div id="lwchart"></div><canvas id="kchart"></canvas><canvas id="ichart"></canvas></div>
+ <div class="chartwrap"><div class="chartlegend" id="chartlegend"><span style="color:#f4c36b">MA5</span><span style="color:#76a9ff">MA20</span><span style="color:#65d5d0">MA60</span><span style="color:#c792ea">MA240</span><span style="color:#ff7b86">買★</span><span style="color:#50d3a0">賣★</span><span style="color:#8fa3bd">3分弱</span><span style="color:#f4c36b">止穩</span><span style="color:#ff7b86">┄壓力</span><span style="color:#50d3a0">┄支撐</span><span><span style="color:#ff7b86">┄</span><span style="color:#e8eef8">現價</span><span style="color:#50d3a0">┄</span></span><span style="color:#f4c36b">┄成本*</span></div><div id="lwchart"></div><canvas id="kchart"></canvas><canvas id="ichart"></canvas></div>
+ <div class="markergrade">橫線：壓力＝60日高、支撐＝60日低（僅日K）；現價＝最新收盤，紅漲綠跌；成本＝金黃虛線，輸入成本才顯示（*）。</div>
  ${markerNote(s)}
  <div class="siglist">${signalCell(s)}${(t.signals||[]).map(x=>`<span class="sig">${esc(x)}</span>`).join('')}</div>
  <div class="detailstats">${detailItem('MA5 / MA20',`${fmt(t.ma5)} / ${fmt(t.ma20)}`)}${detailItem('MA60 / MA120',`${fmt(t.ma60)} / ${fmt(t.ma120)}`)}${detailItem('MA240（年線）',fmt(t.ma240))}${detailItem('60日乖離率',t.bias60_pct==null?'—':pct(t.bias60_pct))}${detailItem('MACD DIF/DEA/柱',`${fmt(t.macd_dif,3)} / ${fmt(t.macd_dea,3)} / ${fmt(t.macd_hist,3)}`)}${detailItem('KD K/D',`${fmt(t.k,1)} / ${fmt(t.d,1)}`)}${detailItem('RSI14',t.rsi14==null?'—':`${fmt(t.rsi14,1)}（${t.rsi14>70?'超買':t.rsi14<30?'超賣':'中性'}）`)}${detailItem('支撐（60日低）',`${fmt(t.support)}（距 ${pct(t.support_dist_pct)}）`)}${detailItem('壓力（60日高）',`${fmt(t.resistance)}（距 ${pct(t.resistance_dist_pct)}）`)}${detailItem('量比（對20日均量）',fmt(t.vol_ratio,2)+'×')}</div>
