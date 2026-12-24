@@ -30,7 +30,7 @@
 
     .detail{background:#1a3556;border:1px solid #355d89;color:#cde1ff;border-radius:8px;padding:8px 12px;font-size:12px;font-weight:750;white-space:nowrap}.diagnostic{font-size:12px;line-height:1.5;color:#f1ce8b;background:#302819;border:1px solid #6d542e;border-radius:8px;padding:9px 11px;margin-top:11px}.empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:55px 15px;border:1px dashed #344762;border-radius:14px;background:#101a2b;font-size:15px}.loading{grid-column:1/-1;text-align:center;color:var(--muted);padding:50px;font-size:15px}
     .backdrop{display:none;position:fixed;inset:0;z-index:10;background:#020713c9;padding:20px;overflow:auto}.backdrop.show{display:flex;justify-content:center;align-items:flex-start}.modal{width:min(780px,100%);margin:auto;background:#111d30;border:1px solid #344762;border-radius:18px;padding:24px;box-shadow:0 25px 80px #0009}.modalhead{display:flex;justify-content:space-between;gap:15px}.modalname{font-size:24px;font-weight:850}.close{border:1px solid var(--line);background:#1a2940;color:var(--text);border-radius:8px;width:38px;height:38px;font-size:22px}.modalmeta{font-size:13px;color:var(--muted);margin-top:3px}.detailstats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:18px}.detailstat{background:#17263c;border:1px solid #2c3d57;border-radius:11px;padding:14px}.detailstat .label{font-size:12px;color:var(--muted)}.detailstat .val{font-size:18px;font-weight:800;margin-top:4px;overflow-wrap:anywhere}.section{margin-top:21px}.section h3{font-size:15px;margin:0 0 10px;color:#c8d8ed}.scenario{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.scenario>div{padding:13px;border-radius:10px;border:1px solid var(--line);background:#15243a}.scenario .label{font-size:12px;color:var(--muted)}.scenario .val{font-size:17px;font-weight:800;margin-top:4px}.barwrap{height:8px;background:#253650;border-radius:20px;overflow:hidden;margin-top:10px}.bar{height:100%;background:linear-gradient(90deg,#4f9cda,#65d5d0);border-radius:20px}.textblock{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:#b5c4d8;line-height:1.75}.diagnostics{display:grid;gap:8px}.diagitem{font-size:13px;color:#f1d49b;background:#302819;border:1px solid #69532f;padding:10px 12px;border-radius:8px}.okitem{font-size:13px;color:#a8dfc8;background:#173329;border:1px solid #326b57;padding:10px 12px;border-radius:8px}.foot{color:#71839c;font-size:12px;text-align:center;padding:0 0 30px}.foot a{color:#91baff}
-    .techbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.techbar .tab{padding:7px 13px;font-size:13px}.chartwrap{position:relative;background:#0b1525;border:1px solid #2b3b54;border-radius:11px;padding:8px}.chartwrap canvas{width:100%;display:block}.chartlegend{position:absolute;top:12px;left:14px;z-index:3;display:flex;gap:10px;font-size:11px;font-weight:700;pointer-events:none;text-shadow:0 1px 3px #0b1525}.sig.buy{border-color:#ff7b86;color:#ffb3ba;background:#3a1a22}.sig.sell{border-color:#50d3a0;color:#9fe8c8;background:#123528}.markernote{margin-top:10px;font-size:13px;color:var(--muted);line-height:1.65}.markernote strong{color:var(--text)}.siglist{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.sig{padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid #344762;color:#c8d8ed;background:#17273e}.costrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;font-size:13px;color:var(--muted)}.costrow input{width:130px;background:#0b1525;border:1px solid #2b3b54;color:var(--text);border-radius:8px;padding:8px 10px;outline:none}.costrow button{border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:#142239;color:var(--text);font-weight:700;font-size:13px}
+    .techbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.techbar .tab{padding:7px 13px;font-size:13px}.chartwrap{position:relative;background:#0b1525;border:1px solid #2b3b54;border-radius:11px;padding:8px}.chartwrap canvas{width:100%;display:block}.chartlegend{position:absolute;top:12px;left:14px;z-index:3;display:flex;gap:10px;flex-wrap:wrap;max-width:calc(100% - 24px);row-gap:2px;font-size:11px;font-weight:700;pointer-events:none;text-shadow:0 1px 3px #0b1525}.sig.buy{border-color:#ff7b86;color:#ffb3ba;background:#3a1a22}.sig.sell{border-color:#50d3a0;color:#9fe8c8;background:#123528}.markernote{margin-top:10px;font-size:13px;color:var(--muted);line-height:1.65}.markernote strong{color:var(--text)}.markerlist{margin-top:7px;display:grid;gap:5px}.markerrow{display:flex;gap:7px;align-items:baseline;flex-wrap:wrap;font-size:12px;color:var(--muted);line-height:1.45}.markerrow .mdate{color:#91a2bb;font-variant-numeric:tabular-nums}.grade{padding:1px 8px;border-radius:99px;font-size:11px;font-weight:800;border:1px solid #344762;white-space:nowrap}.grade.action.buy{border-color:#ff7b86;color:#ffb3ba;background:#3a1a22}.grade.action.sell{border-color:#50d3a0;color:#9fe8c8;background:#123528}.grade.stabilize{border-color:#f4c36b;color:#ffe1a1;background:#3a2c12}.grade.weak{border-color:#3a4a63;color:#8fa3bd;background:#141f31;font-weight:600}.markergrade{margin-top:7px;font-size:11px;color:#8fa3bd;line-height:1.55}.siglist{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.sig{padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid #344762;color:#c8d8ed;background:#17273e}.costrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;font-size:13px;color:var(--muted)}.costrow input{width:130px;background:#0b1525;border:1px solid #2b3b54;color:var(--text);border-radius:8px;padding:8px 10px;outline:none}.costrow button{border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:#142239;color:var(--text);font-weight:700;font-size:13px}
     .stock-table th:first-child,.stock-table td.name-cell{position:sticky;left:0;z-index:2;background:#101a2b;box-shadow:6px 0 8px -6px #000a}
     .stock-table th:first-child{z-index:3;background:#192941}
     .stock-table tbody tr:hover td.name-cell{background:#17263b}
@@ -143,6 +143,9 @@ body{-webkit-text-size-adjust:100%;text-size-adjust:100%}
   .chartwrap{padding:5px;border-radius:9px}
   .chartlegend{top:9px;left:10px;gap:8px;font-size:10.5px}
   .markernote{font-size:11.5px;line-height:1.5;margin-top:7px}
+  .markerrow{font-size:11px}
+  .grade{font-size:10.5px;padding:1px 7px}
+  .markergrade{font-size:10px}
   .siglist{gap:5px;margin-top:7px}
   .sig{font-size:10.5px;line-height:1.35;padding:3px 8px}
   .costrow{gap:6px;margin-top:8px;font-size:11.5px;line-height:1.4}
@@ -438,6 +441,14 @@ function compositeMarkers(bars){const closes=bars.map(b=>b.c),vols=bars.map(b=>b
  return out}
 function markersOf(s,bars){const t=tech(s);if(chartMode!=='D')return[];if(t&&Array.isArray(t.markers)&&t.markers.length){const idx={};bars.forEach((b,i)=>idx[b.d]=i);return t.markers.filter(m=>idx[m.d]!==undefined).map(m=>({...m,i:idx[m.d]}))}return compositeMarkers(bars)}
 function markerNow(s){const bars=barsOf(s);const ms=markersOf(s,bars);const last=ms[ms.length-1];return last&&bars.length&&last.d===bars[bars.length-1].d?last:null}
+// 買賣點分級呈現（2026-12-24 Wu 選定；只改呈現，不改六因子生成/門檻/冷卻）：
+// ★（≥4分）行動層級全色大箭頭；剛好3分弱警示淡色小箭頭（賣點3分回測近雜訊，不作行動依據）；
+// 買點同時含「支撐守住反彈」＋量能因子（量增價漲/量縮止跌）標「止穩強訊號」。
+function isStabilizeMarker(m){return !!m&&m.type==='buy'&&Array.isArray(m.triggers)&&m.triggers.includes('支撐守住反彈')&&m.triggers.some(x=>x==='量增價漲'||x==='量縮止跌')}
+function markerGrade(m){if(isStabilizeMarker(m))return{key:'stabilize',label:'止穩強訊號'+(m.score>=4?'★':'')};if(m.score>=4)return{key:'action',label:'★ 行動層級'};return{key:'weak',label:'弱警示（3分，僅觀察'+(m.type==='sell'?'，不作行動依據':'')+'）'}}
+function markerChartText(m){return (m.type==='buy'?'買':'賣')+(isStabilizeMarker(m)?'止穩':m.score>=4?'★':'')+m.score}
+function markerColor(m){const weak=m.score<4&&!isStabilizeMarker(m);return m.type==='buy'?(weak?'rgba(255,123,134,0.55)':'#ff7b86'):(weak?'rgba(80,211,160,0.55)':'#50d3a0')}
+function markerSize(m){return isStabilizeMarker(m)?1.5:m.score>=4?1.35:0.75}
 
 let lwChart=null;
 function drawLwc(s,t,bars){const el=$('lwchart');if(!el||!window.LightweightCharts)return false;
@@ -453,7 +464,7 @@ function drawLwc(s,t,bars){const el=$('lwchart');if(!el||!window.LightweightChar
   const ts=d=>`${Math.floor(d/10000)}-${String(Math.floor(d/100)%100).padStart(2,'0')}-${String(d%100).padStart(2,'0')}`;
   const candle=chart.addCandlestickSeries({upColor:'#ff7b86',downColor:'#50d3a0',borderUpColor:'#ff7b86',borderDownColor:'#50d3a0',wickUpColor:'#ff7b86',wickDownColor:'#50d3a0'});
   candle.setData(bars.map(b=>({time:ts(b.d),open:b.o,high:b.h,low:b.l,close:b.c})));
-  const mks=markersOf(s,bars);if(mks.length&&candle.setMarkers)candle.setMarkers(mks.map(m=>({time:ts(m.d),position:m.type==='buy'?'belowBar':'aboveBar',color:m.type==='buy'?'#ff7b86':'#50d3a0',shape:m.type==='buy'?'arrowUp':'arrowDown',text:(m.type==='buy'?'買':'賣')+(m.score>=4?'★':'')+m.score})));
+  const mks=markersOf(s,bars);if(mks.length&&candle.setMarkers)candle.setMarkers(mks.map(m=>({time:ts(m.d),position:m.type==='buy'?'belowBar':'aboveBar',color:markerColor(m),shape:m.type==='buy'?'arrowUp':'arrowDown',size:markerSize(m),text:markerChartText(m)})));
   const vol=chart.addHistogramSeries({priceFormat:{type:'volume'},priceScaleId:'vol',priceLineVisible:false,lastValueVisible:false});
   chart.priceScale('vol').applyOptions({scaleMargins:{top:0.82,bottom:0}});
   vol.setData(bars.map(b=>({time:ts(b.d),value:b.v*1000,color:b.c>=b.o?'#ff7b8688':'#50d3a088'})));
@@ -495,7 +506,7 @@ function drawChartCanvas(){const s=chartStock;if(!s)return;const t=tech(s);const
  const hline=(v,color,label)=>{if(num(v)===null)return;ctx.strokeStyle=color;ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(padL,y(v));ctx.lineTo(padL+plotW,y(v));ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=color;ctx.fillText(label+' '+fmt(v,2),padL+4,y(v)-4)};
  if(chartMode==='D'){hline(t.resistance,'#ff7b86','壓力');hline(t.support,'#50d3a0','支撐')}
  hline(cost,'#f4c36b','成本');
- markersOf(s,bars).forEach(m=>{const b=bars[m.i];if(!b)return;const px=x(m.i);ctx.fillStyle=m.type==='buy'?'#ff7b86':'#50d3a0';ctx.font='bold 10px sans-serif';const label=(m.type==='buy'?'▲買':'▼賣')+(m.score>=4?'★':'')+m.score;const py=m.type==='buy'?y(b.l)+14:y(b.h)-6;ctx.fillText(label,px-ctx.measureText(label).width/2,py)});ctx.font='11px sans-serif';
+ markersOf(s,bars).forEach(m=>{const b=bars[m.i];if(!b)return;const px=x(m.i);const weak=m.score<4&&!isStabilizeMarker(m);ctx.globalAlpha=weak?0.55:1;ctx.fillStyle=m.type==='buy'?'#ff7b86':'#50d3a0';ctx.font='bold '+(weak?9:isStabilizeMarker(m)?11:10.5)+'px sans-serif';const label=(m.type==='buy'?'▲':'▼')+markerChartText(m);const py=m.type==='buy'?y(b.l)+14:y(b.h)-6;ctx.fillText(label,px-ctx.measureText(label).width/2,py);ctx.globalAlpha=1});ctx.font='11px sans-serif';
  ctx.fillStyle='#91a2bb';const fd=d=>`${Math.floor(d/100)%100}/${d%100}`;ctx.fillText(fd(bars[0].d),padL,h-4);const lastD=fd(bars[bars.length-1].d);ctx.fillText(lastD,padL+plotW-ctx.measureText(lastD).width,h-4);
  ctx.fillStyle='#f4c36b';ctx.fillText('MA5',padL+4,16);ctx.fillStyle='#76a9ff';ctx.fillText('MA20',padL+38,16);ctx.fillStyle='#65d5d0';ctx.fillText('MA60',padL+80,16);ctx.fillStyle='#c792ea';ctx.fillText('MA240',padL+122,16);
  drawIndicators(bars,null,null);
@@ -519,17 +530,22 @@ function drawIndicators(bars,range,crossIdx){const iv=$('ichart');if(!iv||!bars|
  c2.restore();
 }
 
-function markerNote(s){const m=markerNow(s);const up=num(s.upside_pct);
+function markerNote(s){const bars=barsOf(s);const ms=markersOf(s,bars);const m=markerNow(s);const up=num(s.upside_pct);
  const combo=m?(m.type==='buy'?(up!==null&&up>=10?'估值低估＋技術買點，組合訊號偏強。':up!==null&&up<=-10?'技術買點但估值偏高，屬反彈性質，勿追高。':'技術買點，估值中性，止穩觀察。')
   :(up!==null&&up<=-10?'估值偏高＋技術賣點，減碼警訊較明確。':up!==null&&up>=10?'技術賣點但估值低估，屬短線波動，核心勿殺低。':'技術賣點，估值中性，反彈減碼警示。')):'';
- if(!m)return `<div class="markernote">綜合訊號標記：今日無買點／賣點（量能、MACD、KD、RSI、MA20、支撐壓力六項中需至少三項同向才標記，★ 為四項以上強訊號）。標記為止穩觀察／反彈減碼的教育性提示，非買賣指令。</div>`;
- const label=m.type==='buy'?'買點觀察':'賣點警示';
- return `<div class="markernote"><strong class="${m.type==='buy'?'positive':'negative'}">${label}${m.score>=4?'★（強訊號）':''}（${m.score}/6 項同向）</strong>：${esc(m.triggers.join('、'))}。${combo}標記為教育性提示，非買賣指令。</div>`}
+ const fd=d=>`${Math.floor(d/10000)}/${String(Math.floor(d/100)%100).padStart(2,'0')}/${String(d%100).padStart(2,'0')}`;
+ const row=x=>{const g=markerGrade(x);return `<div class="markerrow"><span class="mdate">${fd(x.d)}</span><span class="grade ${g.key} ${x.type}">${g.label}</span><span class="${x.type==='buy'?'positive':'negative'}"><strong>${x.type==='buy'?'買點':'賣點'} ${x.score}/6</strong></span><span>${esc((x.triggers||[]).join('、'))}</span></div>`};
+ const recent=ms.slice(-5).reverse();
+ const list=recent.length?`<div class="markerlist">${recent.map(row).join('')}</div>`:'';
+ const basis=`<div class="markergrade">分級：★（≥4/6）行動層級、3 分弱警示僅觀察（賣點 3 分不作行動依據）、買點含「支撐守住反彈＋量能」標止穩強訊號。依據 186 檔×180 日回測：★買後 20 日 +1.32%、★賣 -1.44%、3 分賣 -0.04% 近雜訊、守支撐＋量能買 +2.99%（n=69）；樣本僅 180 日單一行情、未含交易成本，超額會縮水，非保證、非買賣指令。</div>`;
+ if(!m)return `<div class="markernote">綜合訊號標記：今日無買點／賣點（量能、MACD、KD、RSI、MA20、支撐壓力六項中需至少三項同向才標記）。${recent.length?'最近訊號：':''}${list}${basis}</div>`;
+ const g=markerGrade(m);
+ return `<div class="markernote"><span class="grade ${g.key} ${m.type}">${g.label}</span> <strong class="${m.type==='buy'?'positive':'negative'}">${m.type==='buy'?'買點':'賣點'}（${m.score}/6 項同向）</strong>：${esc(m.triggers.join('、'))}。${combo}${list}${basis}</div>`}
 
 function techSection(s){const t=tech(s);if(!t)return `<div class="section"><h3>技術分析</h3><div class="textblock">技術資料不足（K 線少於 30 根或抓取失敗）。</div></div>`;const cost=costOf(s);const price=num(s.price);const dist=cost&&price?((price/cost-1)*100):null;
  return `<div class="section"><h3>技術分析（近 180 個交易日還原日 K，含 MA240 年線，可縮放拖曳）</h3>
  <div class="techbar"><button class="tab ${chartMode==='D'?'active':''}" data-chart="D">日K</button><button class="tab ${chartMode==='W'?'active':''}" data-chart="W">週K</button><span class="sig">${trendLabel(t.trend)} · 強度 ${fmt(t.score,0)}/100</span></div>
- <div class="chartwrap"><div class="chartlegend" id="chartlegend"><span style="color:#f4c36b">MA5</span><span style="color:#76a9ff">MA20</span><span style="color:#65d5d0">MA60</span><span style="color:#c792ea">MA240</span></div><div id="lwchart"></div><canvas id="kchart"></canvas><canvas id="ichart"></canvas></div>
+ <div class="chartwrap"><div class="chartlegend" id="chartlegend"><span style="color:#f4c36b">MA5</span><span style="color:#76a9ff">MA20</span><span style="color:#65d5d0">MA60</span><span style="color:#c792ea">MA240</span><span style="color:#ff7b86">買★</span><span style="color:#50d3a0">賣★</span><span style="color:#8fa3bd">3分弱</span><span style="color:#f4c36b">止穩</span></div><div id="lwchart"></div><canvas id="kchart"></canvas><canvas id="ichart"></canvas></div>
  ${markerNote(s)}
  <div class="siglist">${signalCell(s)}${(t.signals||[]).map(x=>`<span class="sig">${esc(x)}</span>`).join('')}</div>
  <div class="detailstats">${detailItem('MA5 / MA20',`${fmt(t.ma5)} / ${fmt(t.ma20)}`)}${detailItem('MA60 / MA120',`${fmt(t.ma60)} / ${fmt(t.ma120)}`)}${detailItem('MA240（年線）',fmt(t.ma240))}${detailItem('60日乖離率',t.bias60_pct==null?'—':pct(t.bias60_pct))}${detailItem('MACD DIF/DEA/柱',`${fmt(t.macd_dif,3)} / ${fmt(t.macd_dea,3)} / ${fmt(t.macd_hist,3)}`)}${detailItem('KD K/D',`${fmt(t.k,1)} / ${fmt(t.d,1)}`)}${detailItem('RSI14',t.rsi14==null?'—':`${fmt(t.rsi14,1)}（${t.rsi14>70?'超買':t.rsi14<30?'超賣':'中性'}）`)}${detailItem('支撐（60日低）',`${fmt(t.support)}（距 ${pct(t.support_dist_pct)}）`)}${detailItem('壓力（60日高）',`${fmt(t.resistance)}（距 ${pct(t.resistance_dist_pct)}）`)}${detailItem('量比（對20日均量）',fmt(t.vol_ratio,2)+'×')}</div>
