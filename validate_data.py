@@ -167,4 +167,29 @@ for row in all_rows:
     if bear is not None and bull is not None and bear > bull + 1e-9:
         raise SystemExit(f"ERROR: {row['ticker']} bear {bear} > bull {bull}")
 
+# Taiwan chips confirmation layer: TW 50 + TW ETF 20 carry chips,
+# US rows must not carry fake chips. Coverage threshold, not all-or-
+# nothing, because a source outage keeps old values labelled stale.
+_tw_rows = [r for r in markets["TW"]] + [
+    r for r in markets["ETF"] if r.get("market") == "TW"]
+_us_rows = [r for r in markets["US"]] + [
+    r for r in markets["ETF"] if r.get("market") == "US"]
+_chips = [r for r in _tw_rows if isinstance(r.get("chips"), dict)]
+for row in _us_rows:
+    if row.get("chips") is not None:
+        raise SystemExit(f"ERROR: US row {row['ticker']} carries chips")
+for row in _chips:
+    c = row["chips"]
+    for _k in ("inst_as_of", "margin_as_of"):
+        if c.get(_k) is not None and not _re.fullmatch(
+                r"\d{4}-\d{2}-\d{2}", str(c[_k])):
+            raise SystemExit(f"ERROR: {row['ticker']} chips.{_k} not ISO")
+    if not isinstance(c.get("labels"), list):
+        raise SystemExit(f"ERROR: {row['ticker']} chips.labels not list")
+    if c.get("confirm") not in (None, "籌碼確認", "籌碼背離"):
+        raise SystemExit(f"ERROR: {row['ticker']} chips.confirm invalid")
+print(f"chips coverage: {len(_chips)}/{len(_tw_rows)} Taiwan rows")
+if len(_chips) < 63:
+    raise SystemExit(f"ERROR: chips coverage {len(_chips)}/70 below 90%")
+
 print("DATA VALIDATION PASSED: TW 50 + US 100 stocks + 38 ETFs")

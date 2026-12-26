@@ -32,6 +32,7 @@ from universe import (get_universe, get_etf_universe, ETF_FALLBACK_HOLDINGS,
                     ETF_FALLBACK_AS_OF)
 from valuation_engine import run_valuation, assumptions_for, classify_company_type
 from technicals import compute_technicals
+import chips as chips_mod
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -1645,6 +1646,41 @@ def main():
 
     all_rows = [row for rows in markets.values() for row in rows]
     lagging_tickers, latest_price_as_of = mark_price_lagging(all_rows)
+    # Taiwan chips confirmation layer (TW 50 + TW ETF 20 only; US rows
+    # get no chips field). Institutional data joins the 17:40 refresh;
+    # margin usually publishes ~21:00, so at 17:40 it honestly falls
+    # back to the previous trading day and update_chips.py refreshes it
+    # at 21:40. Target = latest TW price date so the Tue-Sat 05:40 US
+    # refresh never washes out Taiwan chips. History persists inside
+    # latest.json (workflow commits it) plus data/chips_history.json.
+    chips_status = {"coverage": {"inst": 0, "margin": 0, "total": 70},
+                    "attached": 0, "error": None}
+    chips_history = chips_mod.empty_history()
+    try:
+        previous_payload = {}
+        if OUTPUT.exists():
+            try:
+                previous_payload = json.loads(
+                    OUTPUT.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                previous_payload = {}
+        chips_history = chips_mod.merge_histories(
+            chips_mod.load_history(),
+            chips_mod.history_from_latest(previous_payload))
+        chips_target = latest_price_as_of.get("TW") or TODAY.isoformat()
+        chips_history, chips_status = chips_mod.update_and_attach(
+            markets, chips_history, target_date=chips_target)
+        chips_mod.save_history(chips_history)
+    except Exception as exc:  # chips must never fail the whole refresh
+        chips_status["error"] = f"{type(exc).__name__}: {exc}"
+        try:
+            chips_status["attached"] = chips_mod.attach_chips_to_markets(
+                markets, chips_history,
+                target_date=latest_price_as_of.get("TW"),
+                error=chips_status["error"])
+        except Exception:
+            pass
+    print("chips", chips_status)
     accuracy = update_history(markets)
     if lagging_tickers:
         print(f"price lagging {len(lagging_tickers)}: {lagging_tickers} "
@@ -1660,6 +1696,12 @@ def main():
         "latest_price_as_of": latest_price_as_of,
         "hidden_pool_selected": hidden_pool["selected"],
         "hidden_pool_valued": hidden_pool["valued"],
+        "chips_attached": chips_status.get("attached", 0),
+        "chips_coverage": chips_status.get("coverage"),
+        "chips_inst_as_of": chips_status.get("inst_as_of"),
+        "chips_margin_as_of": chips_status.get("margin_as_of"),
+        "chips_stale": chips_status.get("stale"),
+        "chips_error": chips_status.get("error"),
         "with_calendar": sum(1 for r in all_rows if r.get("calendar")),
         "calendar_events_14d": sum(
             1 for r in all_rows for k in
@@ -1670,7 +1712,7 @@ def main():
         "runtime_sec": round(time.time() - started, 1),
     }
     payload = {
-        "schema_version": 11,
+        "schema_version": 12,
         "accuracy": accuracy,
         "refresh_stats": refresh_stats,
         # Persisted cache: workflow already commits/deploys latest.json.
@@ -1685,6 +1727,10 @@ def main():
         # Hidden constituent pool: valued internally for ETF coverage
         # only; not part of markets/UI/history universe.
         "hidden_pool": hidden_pool,
+        # Taiwan chips history (70 codes, ~100 trading days) persisted
+        # here because the backup workflow commits latest.json; the
+        # local data/chips_history.json mirrors it on the main site.
+        "chips_history": chips_history,
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "warning": (
             "股票池為候選觀察清單，非每日即時市值排名；行情可能延遲或缺漏。"
@@ -1695,6 +1741,7 @@ def main():
             "防限流：K線批次下載、基本面5天快取輪替（fundamentals_as_of）、ETF費用率/成分股7天快取、自身歷史倍數90天快取；抓取失敗沿用舊值並標記 stale 與 data_as_of。"
             "分析師目標價（analyst_target）僅供參考顯示，不進估值聚合；折現率以 Beta CAPM 計算並夾範圍（台股9-12%、美股8-11%）。"
             "除息／財報日曆（calendar）來自 Yahoo Finance info，7天快取輪替；台股ETF多未提供除息日，以發行商公告為準，空缺不推估。"
+            "台股籌碼（chips，僅台股50＋台股ETF20）來自 TWSE/TPEx 官方三大法人與融資融券，法人17:40、融資21:40更新，資料日期分開標示；籌碼只作確認層，不改六因子買賣點分數，美股無每日法人資料不顯示。"
         ),
         "markets": markets,
     }
